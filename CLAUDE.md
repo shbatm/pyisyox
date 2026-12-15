@@ -1,7 +1,5 @@
 # CLAUDE.md
 
-This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
-
 ## Overview
 
 **PyISYoX** is an async Python library for Universal Devices' **eisy**
@@ -21,14 +19,14 @@ live via a WebSocket event stream.
 driven by the needs of the Home Assistant ISY integration. No
 affiliation with Universal Devices, Inc.
 
-> **Branch note (post-#107):** `dev` was consolidated into `main` —
-> **`main` is now the v6 codebase _and_ the release branch.** All PRs
-> target `main`; releases (`6.0.0bN`/…) are tagged from `main`. `dev`
-> still exists but is just a mirror of `main`; do not PR to it. Because
-> `main` is the default branch, a `Closes #N` line auto-closes on
-> merge. The maintainer rebase-merges (`gh pr merge N --rebase`) so a
-> merged PR's branch tip is **not** an ancestor of `main` — judge
-> staleness by PR state, not `git branch --merged`.
+> **Branches & releases:** `main` is the default branch and the release
+> branch. PRs target `main`; stable `6.0.x` releases are tagged from
+> `main` and published to PyPI by `pythonpublish.yml`. `dev` is a
+> long-lived working branch for beta testing (CI runs on it too) — keep
+> it, even when it has no commits ahead of `main`. Merged PRs are
+> rewritten onto `main` (no merge commits), so a merged branch's tip is
+> usually **not** an ancestor of `main` — judge staleness by PR state,
+> not `git branch --merged`. `Closes #N` auto-closes on merge.
 
 > **Branching policy for Claude tasks:** when the user's task references
 > an existing in-flight branch (e.g. "fix X on `chore/foo`"), commit and
@@ -40,8 +38,8 @@ affiliation with Universal Devices, Inc.
 ## Requirements
 
 - **Python 3.11+** (`requires-python = ">=3.11"`)
-- **Dependencies:** `aiohttp`, `python-dateutil`, `requests`,
-  `colorlog`, `xmltodict`
+- **Runtime dependencies:** `aiohttp`, `colorlog` (nothing else — XML is
+  parsed with the stdlib)
 
 ## Development Setup
 
@@ -64,9 +62,11 @@ pre-commit install
 ```bash
 # Portal (JWT) auth is selected when the username looks like an email:
 python3 -m pyisyox https://eisy.local:443 me@example.com 'password'
-# Local (HTTP basic) auth otherwise; -q skips the WebSocket stream:
+# Local (HTTP basic) auth otherwise — being retired by UDI, avoid:
 python3 -m pyisyox https://eisy.local:8443 admin 'password' -q
-# -d/--debug logs parsed event frames; -v/--verbose adds raw WS frames + /api/* payloads.
+# -q/--no-events skips the WebSocket stream; -d/--debug logs parsed event
+# frames; -v/--verbose adds raw WS frames + /api/* payloads; --dump PATH
+# writes Controller.to_dict() JSON.
 ```
 
 `pyisyox/__main__.py` is a thin CLI wrapper over the library — handy
@@ -106,7 +106,7 @@ least "glue":
 - Constructed with a base URL + an `Auth` strategy (no network calls
   yet): `Controller(url, PortalAuth(email, pw))`.
 - `await controller.connect()` — validates the connection
-  (`/rest/config`), loads the profile, loads all platforms in parallel,
+  (`/api/config`), loads the profile, loads all platforms in parallel,
   and (unless `start_websocket=False`) starts the WebSocket reader.
 - `await controller.stop()` — stops the WS, best-effort logout, closes
   the session if owned. Idempotent.
@@ -116,14 +116,18 @@ least "glue":
   `.variables` (`dict[type, dict[id, Variable]]`),
   `.network_resources`, `.connected`, `.websocket`, `.base_url`.
 - **Mutators:** `send_program_command`, `run_network_resource`,
-  `set_variable_value` / `set_variable_init` / `rename_variable`,
-  `rename_node` / `rename_group` / `rename_folder`.
+  `set_variable_value` / `set_variable_init` / `rename_variable` /
+  `create_variable`, `rename_node` / `rename_group` / `rename_folder`.
 - **Event subscription:** `add_event_listener`,
   `add_status_listener`, `add_node_lifecycle_listener`,
-  `add_program_status_listener` — each returns an unsubscribe callable.
+  `add_program_status_listener`, `add_variable_table_change_listener` —
+  each returns an unsubscribe callable.
 - **Refresh:** `refresh()` re-runs the full load;
+  `refresh_variables(var_type)` re-fetches one variable table in place;
   `refresh_profile()` re-fetches `/rest/profiles` and reports a
   `ProfileMergeResult`.
+- `to_dict()` — JSON-able snapshot of the loaded state (also on each
+  runtime wrapper).
 - **Testing seam:** `feed_event_frame(raw)` pushes a raw WS frame
   through the dispatcher without a live socket.
 
@@ -135,8 +139,10 @@ connect sequence, endpoint list, retry logic, and event routing.
 - `PortalAuth(email, password)` — JWT bearer; the **recommended
   default**. Logs in against the UD portal, refreshes the access token
   as needed, posts `/api/jwt/logout` on close.
-- `LocalAuth(username, password)` — HTTP basic; a feature-degraded
-  fallback. No logout.
+- `LocalAuth(username, password)` — HTTP basic against `:8443/rest/*`;
+  a feature-degraded fallback. No logout. **UDI is retiring local
+  `/rest` login** — keep it working while it ships, but don't build new
+  features on it (hacs-udi-iox already dropped it).
 - `Auth` — the shared base / protocol.
 - `AuthError` on failure.
 
@@ -148,7 +154,10 @@ connect sequence, endpoint list, retry logic, and event routing.
 - Record dataclasses: `ControllerConfig`, `NodeRecord`,
   `NodePropertyValue`, `GroupRecord`, `FolderRecord`, `ProgramRecord`,
   `VariableRecord`, `NetworkResourceRecord`; aggregate `LoadResult`.
-- `parse_*` functions turn the REST XML into those records.
+- `parse_api_*` functions parse the `/api/*` JSON endpoints (config,
+  nodes, programs, variables); `parse_rest_*` handle the endpoints that
+  are still XML-only (`/rest/status`, networking resources, Z-Wave
+  nodedefs). Most of the load is JSON now.
 - Wire-vocabulary enums used in mutation request bodies: `NodeType`,
   `VariableField`.
 - Errors: `ClientError`, `HTTPError`.
@@ -221,6 +230,7 @@ dispatcher update is visible through the wrapper immediately.
     `set_zwave_lock_code` / `delete_zwave_lock_code` (write-only; the
     wire paths are inherited from PyISY 3.x and **not yet confirmed on
     IoX-6 hardware** — needs a tester with an enrolled Z-Wave lock).
+  - `set_enabled(bool)` — enable / disable the node on the controller.
 - **`Group` (`runtime/group.py`)** — an IoX scene.
   `member_addresses`, `controller_addresses`; `group_all_on` /
   `group_any_on` computed on access from the controller's node
@@ -232,7 +242,8 @@ dispatcher update is visible through the wrapper immediately.
 - **`Folder` / `ProgramFolder`** — organisational nodes.
 - **`Program` (`runtime/program.py`)** + `ProgramCommand` —
   status + `run_then` / `run_else` / `enable` / `disable` etc. via the
-  `ProgramCommand` enum.
+  `ProgramCommand` enum. Run/eval state as `ProgramRunState` /
+  `ProgramEvalState`.
 - **`Variable` (`runtime/variable.py`)** — `value`, `init`,
   `precision`; `set_value` / `set_init` / `rename`.
 - **`NetworkResource` (`runtime/network_resource.py`)** — `run()`.
@@ -247,12 +258,14 @@ property id like `ST`, or an underscore-prefixed system code like
   health (`status` / `connected` / `last_event_at`).
 - `EventDispatcher` — parses frames, updates the matching record, and
   fans out to listeners. `Event` is the parsed frame; lifecycle and
-  program-status events have their own types (`NodeLifecycleEvent`,
-  `ProgramStatusEvent`).
+  program-status / variable-table events have their own types
+  (`NodeLifecycleEvent`, `ProgramStatusEvent`,
+  `VariableTableChangeEvent`).
 - **System-event vocabulary** (the _ISY994 Developer Cookbook_ §8.5
   plus IoX-6 additions) as `StrEnum`s, each with a `.label(value)`
   classmethod: `SystemEventControl`, `TriggerAction`,
-  `ProgressAction`, `SystemConfigAction`, `InternetAccessStatus`,
+  `ProgressAction`, `SystemConfigAction`, `SystemEditorAction`,
+  `SystemUpgradeAction`, `InternetAccessStatus`,
   `SecuritySystemAction`, `DeviceLinkerAction`, `NodeLifecycleAction`,
   `DeviceWriteAction` (`_7A`/`_7M` device-write sub-codes that ride
   through on `_7` progress frames). `describe_system_event(control,
@@ -263,7 +276,8 @@ action)` renders a frame's pair into a friendly
     the `<eventInfo>` child element names it carries — reference
     metadata; pyisyox itself only parses `<node>` on `NODE_ADDED`.
 - Listener type aliases (exported for typing): `EventListener`,
-  `NodeLifecycleListener`, `ProgramStatusListener`, `StatusListener`.
+  `NodeLifecycleListener`, `ProgramStatusListener`, `StatusListener`,
+  `VariableTableChangeListener`.
 
 ### Schema (`schema/`)
 
@@ -275,6 +289,8 @@ linkdefs, UOMs.
   reports what changed on a refresh.
 - `schema/nodedef.py`, `schema/editor.py`, `schema/cmd.py`,
   `schema/linkdef.py`, `schema/uom.py` — the typed dataclasses.
+- `schema/nls.py` — parses the per-family NLS string tables
+  (human-readable labels the structured profile doesn't carry).
 - `schema/editor.py` carries the **bidirectional value codec**:
   `Editor.encode` validates/encodes a display value to the raw wire
   int (handling `prec`-scaled editors symmetrically with the read-side
@@ -333,7 +349,19 @@ here.
   (eisy ships a self-signed cert; verification is off by default).
 - `logging.py` — `enable_logging(level)` and the `LOG_VERBOSE` level.
 - `redactor.py` — scrubs secrets from log output.
-- `util/` — small internal helpers.
+
+### `pyisyox.testing` — public test factories
+
+Shipped in the wheel (with the bundled anonymized `_eisy6_profile.json`)
+so **consumers' test suites** — hacs-udi-iox's in particular — build
+real pyisyox objects instead of fakes: `make_*_record` /
+`make_load_result` / `make_controller` (a real `Controller` with
+`AsyncMock`'d HTTP), `recorded_calls[_for]` to assert outgoing
+requests, `fire_event` / `fire_lifecycle` / `fire_program_status` /
+`fire_variable_table_change`, and per-platform shortcuts (plugin
+cover/hub/dimmer/trigger profiles, Insteon sensor sub-node sets).
+Treat it as public API: a signature change here breaks hacs-udi-iox's
+tests, so update both together.
 
 ## Usage
 
@@ -385,8 +413,7 @@ async def main():
 Derive it from data already on the `Node` (nodedef `cmds.accepts`, the
 type triple, `properties`) — **not** a hardcoded type-prefix list.
 That keeps it protocol-agnostic and PG3-plugin-friendly. Add fixtures
-
-- assertions in `tests/test_runtime/test_node_introspection.py`.
+and assertions in `tests/test_runtime/test_node_introspection.py`.
 
 ## Capability vs. policy — the pyisyox / consumer boundary
 
