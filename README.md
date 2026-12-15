@@ -4,7 +4,7 @@ A modern async Python library for [Universal Devices](https://www.universal-devi
 
 Connect to your controller, read and control everything it manages — Insteon, Z-Wave, Zigbee/Matter, scenes, programs, and variables — and stay in sync over a live WebSocket stream.
 
-> **Public beta.** The API is stabilizing ahead of the 6.0.0 release. Small breaking changes are still possible between betas, so pin an exact version when you depend on it.
+> **Stable.** 6.0.x is the current stable release line.
 
 ## Status & scope
 
@@ -17,7 +17,7 @@ Connect to your controller, read and control everything it manages — Insteon, 
 - JSON-first connection flow against `/api/*` endpoints with a one-shot `/rest/status` overlay merge — ≤ 8 HTTP + 1 WS regardless of node-server count.
 - Two auth strategies behind a single `Auth` protocol:
   - **`PortalAuth`** — JWT bearer from `POST /api/login` with proactive refresh + best-effort logout. Recommended default; works fully offline (eisy validates locally).
-  - **`LocalAuth`** — HTTP basic against `:8443/rest/*`. Feature-degraded fallback (no `/api/triggers` AST, no `/api/variables` names).
+  - **`LocalAuth`** — HTTP basic against `:8443/rest/*`. Feature-degraded fallback (no `/api/triggers` AST, no `/api/variables` names). **Deprecated:** Universal Devices is retiring local `/rest` login; use `PortalAuth` for new code.
 - Editor-codec-validated `Node.send_command` — enum names, subset constraints, and range bounds caught before any HTTP hits the wire.
 - PG3 plugin parity: native and plugin nodes share one `NodeDef` shape; the platform classifier handles both uniformly.
 - WebSocket event dispatcher with auto-reconnect, surfacing both property updates and a typed `NodeLifecycleEvent` channel for plugin add/remove/rename.
@@ -29,7 +29,7 @@ Connect to your controller, read and control everything it manages — Insteon, 
 pip install pyisyox
 ```
 
-Requires Python 3.11+. During beta, `pip install pyisyox` resolves to the latest beta; pin an exact version (e.g. `pyisyox==6.0.0b6`) for reproducible builds.
+Requires Python 3.11+.
 
 ## Quickstart
 
@@ -62,7 +62,7 @@ async def main():
 asyncio.run(main())
 ```
 
-For local-admin (basic auth) mode:
+For local-admin (basic auth) mode — deprecated, since Universal Devices is retiring local `/rest` login:
 
 ```python
 from pyisyox import Controller, LocalAuth
