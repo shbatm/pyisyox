@@ -8,7 +8,7 @@ pylint>=4.2.0
 pytest>=9.2.0
 pytest-asyncio>=1.5.0
 recommonmark>=0.7.1
-ruff>=0.17.7
+ruff>=0.17.8
 sphinx>=9.0.4
 types-PyYAML
 types-python-dateutil
