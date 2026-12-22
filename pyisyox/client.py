@@ -422,6 +422,11 @@ class IoXClient:
         if config is None:
             config = await self._fetch_config()
 
+        # ``gather`` is only typed per result up to 6 awaitables; past
+        # that every result gets the joined type (``str | Any``).
+        profile_raw: Any
+        nodes_raw: Any
+        api_groups_raw: Any
         (
             profile_raw,
             nodes_raw,
