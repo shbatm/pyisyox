@@ -226,6 +226,10 @@ a fixed schedule and tries again:
 backoff: 1s → 2s → 5s → 10s → 30s → 60s   (capped at 60s thereafter)
 ```
 
+An open socket that delivers no frames for 120 s is treated the same
+way. The controller heartbeats every ~30 s, so silence that long means
+the stream has stalled even if the connection still looks healthy.
+
 The schedule resets after a successful read. Status listeners see
 `EventStreamStatus.RECONNECTING` while we're in the backoff loop and
 `EventStreamStatus.CONNECTED` once a fresh handshake succeeds.
