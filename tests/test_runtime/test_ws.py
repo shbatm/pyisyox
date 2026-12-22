@@ -54,7 +54,9 @@ class FakeWebSocket:
         *,
         keep_open: bool = False,
         repeat: FakeWSMessage | None = None,
+        repeat_interval: float = 0,
     ) -> None:
+        self._repeat_interval = repeat_interval
         self._frames = list(frames)
         self.closed = False
         self._exception: BaseException | None = None
@@ -80,7 +82,7 @@ class FakeWebSocket:
             await asyncio.sleep(0)
             return self._frames.pop(0)
         if self._repeat is not None:
-            await asyncio.sleep(0)
+            await asyncio.sleep(self._repeat_interval)
             return self._repeat
         if self._keep_open:
             # close() sets self.closed AND fires the event; the await
@@ -120,8 +122,11 @@ class FakeWSSession:
         *,
         keep_open: bool = False,
         repeat: FakeWSMessage | None = None,
+        repeat_interval: float = 0,
     ) -> FakeWebSocket:
-        ws = FakeWebSocket(frames, keep_open=keep_open, repeat=repeat)
+        ws = FakeWebSocket(
+            frames, keep_open=keep_open, repeat=repeat, repeat_interval=repeat_interval
+        )
         self._scripted.append(ws)
         return ws
 
@@ -733,3 +738,62 @@ async def test_ws_reader_max_cap_promotes_under_constant_traffic(
     # the 0.2s cap. 0.12 sits between 2*quiet (0.10) and the 0.2 cap —
     # generous low bound for loaded CI without reaching the cap value.
     assert elapsed >= 0.12
+
+
+@pytest.mark.asyncio
+async def test_ws_reader_reconnects_when_stream_goes_silent(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """An open socket that stops delivering frames is dropped and replaced."""
+    monkeypatch.setattr(ws_module, "_SYNC_QUIET_SECONDS", 0.02)
+    monkeypatch.setattr(ws_module, "_STALE_SECONDS", 0.1)
+    monkeypatch.setattr(ws_module, "_BACKOFF_SCHEDULE", (0.0,))
+    session = FakeWSSession()
+    silent = session.queue_success([], keep_open=True)
+    session.queue_success(
+        [],
+        repeat=_text_frame("<Event><control>_0</control><action>90</action></Event>"),
+        repeat_interval=0.01,
+    )
+    stream = WebSocketEventStream(_make_client(session), EventDispatcher({}))
+    statuses: list[EventStreamStatus] = []
+    stream.add_status_listener(statuses.append)
+
+    with caplog.at_level(logging.WARNING, logger=ws_module.__name__):
+        stream.start()
+        for _ in range(200):
+            if len(session.calls) == 2 and stream.last_event_at is not None:
+                break
+            await asyncio.sleep(0.01)
+        await stream.stop()
+
+    assert silent.close_called
+    assert len(session.calls) == 2
+    assert stream.last_event_at is not None
+    assert EventStreamStatus.LOST_CONNECTION in statuses
+    assert [r.getMessage() for r in caplog.records] == ["No events from the controller for 0s; reconnecting"]
+
+
+@pytest.mark.asyncio
+async def test_ws_reader_heartbeats_keep_stream_alive(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Frames inside the window reset the deadline, so a quiet but
+    heartbeating controller is never dropped."""
+    monkeypatch.setattr(ws_module, "_STALE_SECONDS", 0.5)
+    session = FakeWSSession()
+    session.queue_success(
+        [],
+        repeat=_text_frame("<Event><control>_0</control><action>90</action></Event>"),
+        repeat_interval=0.05,
+    )
+    stream = WebSocketEventStream(_make_client(session), EventDispatcher({}))
+    statuses: list[EventStreamStatus] = []
+    stream.add_status_listener(statuses.append)
+
+    stream.start()
+    await asyncio.sleep(1.2)  # well past one full stale window
+    await stream.stop()
+
+    assert len(session.calls) == 1
+    assert EventStreamStatus.LOST_CONNECTION not in statuses

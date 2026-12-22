@@ -53,6 +53,13 @@ _BACKOFF_SCHEDULE: tuple[float, ...] = (1.0, 2.0, 5.0, 10.0, 30.0, 60.0)
 _SYNC_QUIET_SECONDS: float = 1.0
 _SYNC_MAX_SECONDS: float = 10.0
 
+#: Longest silence tolerated on an open socket before it is treated as
+#: dead and reconnected. The eisy heartbeats every ~30 s and each frame
+#: advertises a 90 s deadline for the next one, so this sits past that
+#: deadline. Only text frames count: a controller that still answers
+#: pings but has stopped publishing is just as stale.
+_STALE_SECONDS: float = 120.0
+
 
 StatusListener = Callable[[EventStreamStatus], None]
 
@@ -64,7 +71,8 @@ class WebSocketEventStream:
 
     1. :meth:`start` schedules the read task and returns immediately.
     2. The task connects, dispatches frames, reconnects on transport
-       errors, and pumps :class:`EventStreamStatus` notifications to
+       errors or prolonged silence (``_STALE_SECONDS``), and pumps
+       :class:`EventStreamStatus` notifications to
        any registered status listener. On each connect it holds
        ``SYNCING`` (not ``CONNECTED``) until the controller's initial
        status replay drains, so consumers don't treat the replay as
@@ -161,10 +169,10 @@ class WebSocketEventStream:
         if no frame has been received this lifetime.
 
         The eisy emits a heartbeat ``<control>_0</control>`` frame
-        every 30 seconds even when nothing else changes, so a
-        stale ``last_event_at`` (more than ~60 s ago) is a
-        reasonable signal that the connection is broken even
-        when the WS handshake hasn't returned an error yet.
+        every 30 seconds even when nothing else changes. The reader
+        drops and reconnects a socket that stays silent for
+        ``_STALE_SECONDS``, so this shouldn't fall further behind
+        than that while :attr:`connected` is ``True``.
         """
         return self._last_event_at
 
@@ -267,7 +275,15 @@ class WebSocketEventStream:
             self._frame_count = 0
             self._notify(EventStreamStatus.SYNCING)
             self._sync_task = asyncio.create_task(self._promote_when_quiet(), name="pyisyox-ws-sync")
-            async for msg in self._ws:
+            while True:
+                try:
+                    async with asyncio.timeout(_STALE_SECONDS):
+                        msg = await anext(self._ws)
+                except StopAsyncIteration:
+                    break
+                except TimeoutError:
+                    _LOGGER.warning("No events from the controller for %.0fs; reconnecting", _STALE_SECONDS)
+                    break
                 if self._stop_requested:
                     break
                 if msg.type == aiohttp.WSMsgType.TEXT:
