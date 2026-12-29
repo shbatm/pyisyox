@@ -720,7 +720,7 @@ class NodeLifecycleEvent:
         ``groups`` / ``folders`` registries are stale).
 
         Softer signals — informational, don't trigger reload UX:
-        ``MV`` (added to scene), ``CL`` (link changed — not supported),
+        ``MV`` (added to scene, see :attr:`changes_scene`), ``CL`` (link changed — not supported),
         ``LU`` (scene link's on-level/ramp updated — property change,
         not shape change), ``PC`` (parent changed), ``PI`` (power
         info), ``DI`` (device id — not implemented), ``DP`` (UPB
@@ -746,6 +746,24 @@ class NodeLifecycleEvent:
             NodeLifecycleAction.GROUP_ADDED,
             NodeLifecycleAction.GROUP_REMOVED,
             NodeLifecycleAction.GROUP_RENAMED,
+        }
+
+    @property
+    def changes_scene(self) -> bool:
+        """True if the members or links of an existing scene changed.
+
+        :meth:`pyisyox.controller.Controller.refresh_nodes` is enough to
+        catch up. One edit can send several of these, so wait a few seconds
+        before calling it.
+
+        Independent of :attr:`requires_reload`, which is also ``True`` for
+        ``RG`` (removed from scene).
+        """
+        return self.action in {
+            NodeLifecycleAction.NODE_MOVED,
+            NodeLifecycleAction.NODE_REMOVED_FROM_GROUP,
+            NodeLifecycleAction.LINK_CHANGED,
+            NodeLifecycleAction.LINK_UPDATED,
         }
 
 
