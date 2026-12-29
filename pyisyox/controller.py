@@ -274,14 +274,21 @@ class Controller:
 
     @property
     def firmware_version(self) -> str | None:
-        """Installed IoX version (e.g. ``"6.1.2_18"``), or ``None`` if the
-        controller didn't report its packages.
+        """IoX version (e.g. ``"6.1.2_18"``), or ``None`` if the controller
+        didn't report its packages.
+
+        This is the installed version. If another version is still running,
+        it is that one, without the ``_NN`` suffix (e.g. ``"6.0.5"``).
 
         ``config.version`` is the eisy-ui version, which is numbered
         separately.
         """
         package = self.packages.get(IOX_PACKAGE)
-        return package.current_version or None if package is not None else None
+        if package is None:
+            return None
+        if not package.is_running:
+            return package.running_version
+        return package.current_version or None
 
     @property
     def name(self) -> str:

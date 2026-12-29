@@ -158,6 +158,10 @@ UPGRADE_PATH = "/api/system/upgrade"
 #: ``POST /api/system/reboot`` — reboot the whole controller.
 REBOOT_PATH = "/api/system/reboot"
 
+#: ``GET /rest/config`` — used only for ``<app_version>``, the version of the
+#: IoX process that is answering (without the package's ``_NN`` suffix).
+REST_CONFIG_PATH = "/rest/config"
+
 # --- templated paths (call .format(...)) ----------------------------------
 
 #: ``GET /api/variables/{type_id}`` — variable list by type. Use

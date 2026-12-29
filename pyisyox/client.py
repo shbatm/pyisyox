@@ -50,6 +50,7 @@ from pyisyox.paths import (
     PROGRAM_COMMAND_PATH,
     PROGRAMS_PATH,
     REBOOT_PATH,
+    REST_CONFIG_PATH,
     REST_STATUS_PATH,
     TRIGGERS_PATH,
     UPGRADE_PATH,
@@ -138,6 +139,9 @@ IOX_PACKAGE = "isy"
 #: the controller's package manager can be busy during an upgrade.
 _PACKAGES_LOAD_TIMEOUT = 10.0
 
+#: Seconds to wait for ``/rest/config`` when reading the packages.
+_RUNNING_VERSION_TIMEOUT = 5
+
 
 @dataclass(slots=True)
 class PackageRecord:
@@ -152,6 +156,22 @@ class PackageRecord:
     available_version: str = ""
     #: Release notes, as text with some HTML. Empty for third-party packages.
     description: str = ""
+    #: Version that is running, e.g. ``"6.1.2"``. Only known for IoX, and
+    #: only when the controller reported it.
+    running_version: str | None = None
+
+    @property
+    def is_running(self) -> bool:
+        """``False`` if the controller still runs another version.
+
+        The package list describes what is installed. After an upgrade that
+        didn't finish, the old version can still be the one that runs. The
+        running version has no ``_NN`` suffix, so a change in only the suffix
+        goes unnoticed.
+        """
+        return self.running_version is None or (
+            self.current_version.partition("_")[0] == self.running_version.partition("_")[0]
+        )
 
     @property
     def update_available(self) -> bool:
@@ -704,7 +724,21 @@ class IoXClient:
         payload = await self._get_json(PACKAGES_PATH)
         if not isinstance(payload, dict) or not payload.get("successful"):
             raise ClientError(f"unexpected response from {PACKAGES_PATH}")
-        return parse_api_packages(payload.get("data"))
+        packages = parse_api_packages(payload.get("data"))
+        if (iox := packages.get(IOX_PACKAGE)) is not None:
+            iox.running_version = await self._get_running_version()
+        return packages
+
+    async def _get_running_version(self) -> str | None:
+        """Version of the IoX process, or ``None`` if it can't be read."""
+        try:
+            async with asyncio.timeout(_RUNNING_VERSION_TIMEOUT):
+                body = await self._get_text(REST_CONFIG_PATH)
+            root = ET.fromstring(body)  # noqa: S314 — eisy LAN traffic
+        except (ClientError, ET.ParseError, TimeoutError) as exc:
+            _LOGGER.debug("running IoX version unavailable: %r", exc)
+            return None
+        return (root.findtext("app_version") or "").strip() or None
 
     async def upgrade_system(self) -> None:
         """Ask the controller to install every available package update."""

@@ -1604,6 +1604,12 @@ def test_firmware_version_comes_from_the_iox_package() -> None:
     assert controller.to_dict()["packages"]["isy"] == {"current": "6.1.2_18", "available": "6.1.2_33"}
 
 
+def test_firmware_version_is_the_running_one() -> None:
+    """An unfinished upgrade lists the new version while the old one runs."""
+    iox = make_package_record("isy", "6.1.2_33", running_version="6.0.5")
+    assert make_controller(make_load_result(packages={"isy": iox})).firmware_version == "6.0.5"
+
+
 def test_firmware_version_unknown_without_packages() -> None:
     assert make_controller(make_load_result()).firmware_version is None
 

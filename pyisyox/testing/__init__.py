@@ -308,6 +308,7 @@ def make_package_record(
     available_version: str | None = None,
     *,
     description: str = "",
+    running_version: str | None = None,
 ) -> PackageRecord:
     """Build a system package; up to date unless ``available_version`` is given."""
     return PackageRecord(
@@ -315,6 +316,7 @@ def make_package_record(
         current_version=current_version,
         available_version=current_version if available_version is None else available_version,
         description=description,
+        running_version=running_version,
     )
 
 
