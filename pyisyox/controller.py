@@ -112,13 +112,10 @@ class Controller:
         """Configure the controller.
 
         Args:
-            base_url: Scheme + host + port (no trailing slash). Use
-                ``"https://eisy.local:443"`` for portal mode or
-                ``"https://eisy.local:8443"`` for local mode.
+            base_url: Scheme + host + port (no trailing slash), e.g.
+                ``"https://eisy.local:443"``.
             auth: A configured :class:`pyisyox.auth.Auth` instance —
-                typically :class:`pyisyox.auth.PortalAuth` (default,
-                JWT bearer) or :class:`pyisyox.auth.LocalAuth` (HTTP
-                basic, feature-degraded).
+                normally :class:`pyisyox.auth.PortalAuth`.
             session: An aiohttp ``ClientSession`` to reuse. When
                 ``None``, the controller creates and owns one
                 (configured via ``tls_version`` and ``verify_ssl``)

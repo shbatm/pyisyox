@@ -1,9 +1,7 @@
 """Command-line entry point: connect to an eisy / Polisy, print a node
 summary, and (by default) hold the WebSocket event stream open.
 
-Run with ``python3 -m pyisyox <url> <email|admin> <password>``. The
-URL determines the auth mode — port ``:443`` triggers PortalAuth (JWT
-bearer); port ``:8443`` triggers LocalAuth (HTTP basic). Pass
+Run with ``python3 -m pyisyox <url> <email> <password>``. Pass
 ``--no-events`` to skip starting the WebSocket reader. Pass
 ``--dump <path>`` to write a full controller snapshot
 (:meth:`pyisyox.Controller.to_dict`) to disk as JSON. Logging defaults
@@ -120,8 +118,8 @@ def parse_args() -> argparse.Namespace:
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
     parser.add_argument("url", help="Controller URL (e.g. https://eisy.local:443)")
-    parser.add_argument("username", help="Portal email or local admin username")
-    parser.add_argument("password", help="Portal or local admin password")
+    parser.add_argument("username", help="Portal email")
+    parser.add_argument("password", help="Portal password")
     parser.add_argument(
         "-d",
         "--debug",

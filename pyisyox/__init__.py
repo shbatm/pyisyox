@@ -4,9 +4,7 @@ The public surface is intentionally small. Most consumers want:
 
 * :class:`pyisyox.Controller` — the top-level handle (connect, query
   nodes, subscribe to events).
-* :class:`pyisyox.PortalAuth` / :class:`pyisyox.LocalAuth` — auth
-  strategies. Portal mode (JWT) is the recommended default; Local
-  mode (HTTP basic) exists as a feature-degraded fallback.
+* :class:`pyisyox.PortalAuth` — portal login (JWT bearer).
 * :class:`pyisyox.Node` — runtime device handle with
   editor-validated :meth:`Node.send_command`.
 
