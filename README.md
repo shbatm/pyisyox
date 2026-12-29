@@ -100,6 +100,7 @@ pyisyox.NodeLifecycleEvent / NodeLifecycleAction
                                             — typed _3 ND/NR/RG channel
 pyisyox.classify(nodedef)                  — HA platform routing classifier
 pyisyox.Profile / ProfileMergeResult       — schema + merge for dynamic reload
+pyisyox.RefreshResult                      — what a refresh added, changed and removed
 pyisyox.AuthError / ClientError / HTTPError — connection and request errors
 pyisyox.schema.Editor / NodeDef / Command  — schema dataclasses
 pyisyox.IoXClient                          — lower-level HTTP client (rare; Controller handles this)
@@ -139,16 +140,20 @@ await controller.reboot()                            # only once the upgrade ask
 
 Both calls return as soon as the controller accepts them. An upgrade takes minutes to hours and is reported by events with `control == SystemEventControl.SYSTEM_UPGRADE` and a `SystemUpgradeAction` as `action`. Don't reboot while it is `ACTIVE`. Call `controller.refresh_packages()` to read the versions again.
 
-### React to a plugin reload
+### Follow changes on the controller
 
 ```python
 def on_lifecycle(ev):
-    if ev.requires_reload:
-        # Surface a "reload integration" prompt to the user, or just refresh:
-        asyncio.create_task(controller.refresh())
+    if ev.requires_reload:      # a device or scene was added, removed, renamed, ...
+        schedule(controller.refresh)
+    elif ev.changes_scene:      # a scene got another member or link
+        schedule(controller.refresh_nodes)
 
 controller.add_node_lifecycle_listener(on_lifecycle)
+controller.add_programs_changed_listener(lambda: schedule(controller.refresh_programs))
 ```
+
+One edit can send many events, so `schedule` should wait a few seconds and combine them. Objects you already hold (`Node`, `Group`, `Program`, ...) are updated in place. Each call returns a `RefreshResult` with what was added, changed and removed.
 
 ### HA platform routing for unknown nodedefs
 
