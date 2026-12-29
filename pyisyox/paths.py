@@ -152,6 +152,12 @@ SUBSCRIBE_JSON_PATH = "/api/events/subscribe"
 #: system package (IoX, eisy-ui, PG3x, …) with release notes.
 PACKAGES_PATH = "/api/system/packages"
 
+#: ``POST /api/system/upgrade`` — install every available package update.
+UPGRADE_PATH = "/api/system/upgrade"
+
+#: ``POST /api/system/reboot`` — reboot the whole controller.
+REBOOT_PATH = "/api/system/reboot"
+
 # --- templated paths (call .format(...)) ----------------------------------
 
 #: ``GET /api/variables/{type_id}`` — variable list by type. Use

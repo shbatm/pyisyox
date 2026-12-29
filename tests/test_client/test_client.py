@@ -599,3 +599,30 @@ async def test_load_does_not_wait_for_a_busy_package_manager(
     monkeypatch.setattr(client, "_get_json", _hang)
     async with asyncio.timeout(1):
         assert await client._get_packages_or_empty() == {}
+
+
+# --- system commands ----------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("method", "path"),
+    [("upgrade_system", "/api/system/upgrade"), ("reboot", "/api/system/reboot")],
+)
+@pytest.mark.asyncio
+async def test_system_command_posts_empty_body(session: FakeSession, method: str, path: str) -> None:
+    session.set_route("POST", path, 200, {"successful": True, "data": None})
+    client = IoXClient(BASE, LocalAuth("admin", "p"), session)  # type: ignore[arg-type]
+    await getattr(client, method)()
+    verb, called, kwargs = session.calls[-1]
+    assert (verb, called, kwargs["json"]) == ("POST", path, {})
+
+
+@pytest.mark.parametrize("method", ["upgrade_system", "reboot"])
+@pytest.mark.asyncio
+async def test_system_command_refused(session: FakeSession, method: str) -> None:
+    refused = {"successful": False, "data": None, "errorMessage": "Upgrade in progress"}
+    session.set_route("POST", "/api/system/upgrade", 200, refused)
+    session.set_route("POST", "/api/system/reboot", 200, refused)
+    client = IoXClient(BASE, LocalAuth("admin", "p"), session)  # type: ignore[arg-type]
+    with pytest.raises(ClientError, match="Upgrade in progress"):
+        await getattr(client, method)()
