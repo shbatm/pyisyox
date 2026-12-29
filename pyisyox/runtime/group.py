@@ -161,7 +161,7 @@ class Group:
     def _on_set(self) -> tuple[str, ...] | None:
         """Member addresses the scene drives *on*, or ``None`` for legacy.
 
-        When ``/api/groups`` link targets resolved (see
+        When ``/api/groups/links`` link targets resolved (see
         :attr:`pyisyox.client.GroupRecord.targets_resolved`) this is the
         subset of members whose scene intent is ``"on"`` — the only
         members whose ``ST`` defines whether the scene is active.
@@ -170,7 +170,7 @@ class Group:
         with no ``"on"`` members (fire-only / config-only / auto-DR)
         yields an empty tuple → reads OFF, matching the admin console.
 
-        ``None`` means targets are unresolved (``/api/groups`` absent,
+        ``None`` means targets are unresolved (``/api/groups/links`` absent,
         or an ambiguous link) → callers fall back to the legacy
         all-member aggregate so behaviour never regresses.
         """
@@ -200,7 +200,7 @@ class Group:
 
         Nodedef-derived via :attr:`pyisyox.runtime.Node.is_dimmable`,
         so it's robust and — unlike :attr:`has_state_target` — does
-        **not** depend on ``/api/groups`` link resolution (works on
+        **not** depend on ``/api/groups/links`` link resolution (works on
         older firmware too). Consumers pair it with
         :attr:`has_state_target` to pick the scene's HA platform:
         no state target → **button**; else dimmable members → on/off
@@ -238,7 +238,7 @@ class Group:
         devices, see :data:`_STATELESS_NODEDEF_IDS` — are excluded;
         their ``ST`` isn't a persistent state.
 
-        When ``/api/groups`` link targets resolved, the aggregate is
+        When ``/api/groups/links`` link targets resolved, the aggregate is
         over the scene's **on-target** members only (see
         :meth:`_on_set`) — so a radio-style keypad scene (one button
         on-target, the rest driven off) tracks correctly instead of
@@ -276,7 +276,7 @@ class Group:
 
         Companion to :attr:`group_all_on`; this is the aggregation HA
         scene-switch consumers want for their ``is_on``. When
-        ``/api/groups`` link targets resolved it considers only the
+        ``/api/groups/links`` link targets resolved it considers only the
         scene's **on-target** members (see :meth:`_on_set`), so a scene
         reads on iff a member it actually drives on is on — not merely
         because some always-lit keypad button is non-zero. Otherwise it

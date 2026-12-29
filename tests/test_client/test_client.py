@@ -215,10 +215,10 @@ async def test_connect_runs_full_load_with_real_profile_fixture(session: FakeSes
         200,
         '<?xml version="1.0"?><NetConfig><NetRule><id>1</id><name>Reboot Router</name></NetRule></NetConfig>',
     )
-    # Scripted explicitly even though FakeSession defaults /api/groups —
+    # Scripted explicitly even though FakeSession defaults /api/groups/links —
     # this full-load test intentionally pins every fan-out route so the
     # call-count assertion below is self-contained.
-    session.set_route("GET", "/api/groups", 200, {"successful": True, "data": {"groups": []}})
+    session.set_route("GET", "/api/groups/links", 200, {"successful": True, "data": {"groups": []}})
 
     client = IoXClient(BASE, PortalAuth("u@example.com", "pass"), session)  # type: ignore[arg-type]
     result = await client.connect()
@@ -248,7 +248,7 @@ async def test_connect_runs_full_load_with_real_profile_fixture(session: FakeSes
     # fan-out) = 11 calls. The fan-out covers: profiles, /api/nodes
     # (which now carries groups + folders too, see #127), /rest/status,
     # /api/programs, /api/triggers, /api/variables/1, /api/variables/2,
-    # /rest/networking/resources, /api/groups (link-target enrichment).
+    # /rest/networking/resources, /api/groups/links (link-target enrichment).
     # Still constant w.r.t. node-server count.
     fanout = [c for c in session.calls if c[0] == "GET" and c[1] not in ("/api/config",)]
     assert len(fanout) == 9
@@ -266,7 +266,7 @@ def _empty_fanout_routes(session: FakeSession) -> None:
     session.set_route("GET", "/api/variables/1", 200, {"successful": True, "data": []})
     session.set_route("GET", "/api/variables/2", 200, {"successful": True, "data": []})
     session.set_route("GET", "/rest/networking/resources", 404)
-    session.set_route("GET", "/api/groups", 200, {"successful": True, "data": {"groups": []}})
+    session.set_route("GET", "/api/groups/links", 200, {"successful": True, "data": {"groups": []}})
 
 
 @pytest.mark.asyncio
@@ -487,3 +487,45 @@ async def test_run_program_command_sends_id_verbatim(session: FakeSession) -> No
 
     _, path, _ = session.calls[-1]
     assert path == "/rest/programs/0095/runElse"
+
+
+# --- scene link records -----------------------------------------------------
+
+_GROUP_LINKS = {"successful": True, "data": {"groups": [{"id": "1", "ctl": []}]}}
+_NOT_FOUND = {"successful": False, "data": None, "errorCode": "NotFoundError"}
+
+
+async def _group_links(session: FakeSession) -> dict[str, Any]:
+    client = IoXClient(BASE, LocalAuth("admin", "p"), session)  # type: ignore[arg-type]
+    return await client._get_group_links()
+
+
+@pytest.mark.asyncio
+async def test_group_links_uses_current_endpoint(session: FakeSession) -> None:
+    session.set_route("GET", "/api/groups/links", 200, _GROUP_LINKS)
+    assert await _group_links(session) == _GROUP_LINKS
+    assert [path for _, path, _ in session.calls] == ["/api/groups/links"]
+
+
+@pytest.mark.parametrize("status", [200, 404])
+@pytest.mark.asyncio
+async def test_group_links_falls_back_to_old_endpoint(session: FakeSession, status: int) -> None:
+    """Older eisy-ui versions answer the current path with a 200 that
+    reports an error."""
+    session.set_route("GET", "/api/groups/links", status, _NOT_FOUND)
+    session.set_route("GET", "/api/groups", 200, _GROUP_LINKS)
+    assert await _group_links(session) == _GROUP_LINKS
+
+
+@pytest.mark.asyncio
+async def test_group_links_without_scenes_does_not_fall_back(session: FakeSession) -> None:
+    empty = {"successful": True, "data": {"groups": []}}
+    session.set_route("GET", "/api/groups/links", 200, empty)
+    assert await _group_links(session) == empty
+
+
+@pytest.mark.asyncio
+async def test_group_links_unavailable(session: FakeSession) -> None:
+    session.set_route("GET", "/api/groups/links", 404, _NOT_FOUND)
+    session.set_route("GET", "/api/groups", 404, _NOT_FOUND)
+    assert await _group_links(session) == {}
