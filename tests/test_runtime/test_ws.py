@@ -563,6 +563,25 @@ async def test_ws_reader_retries_while_login_is_unavailable(monkeypatch: pytest.
 
 
 @pytest.mark.asyncio
+async def test_ws_reader_recovers_after_dropped_relogin(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Token refresh rejected and the login after it dropped: the stream
+    must log in on the next attempt."""
+    session = FakePortalSession()
+    session.queue_post(200, access_ttl=10)  # expires inside the refresh leeway
+    session.queue_post(401)  # refresh rejected
+    session.queue_post(aiohttp.ServerDisconnectedError())  # login dropped
+    session.queue_post(401)  # refresh rejected
+    session.queue_post(200)
+    session.queue_success([], keep_open=True)
+
+    statuses = await _run_portal_stream(monkeypatch, session, EventStreamStatus.CONNECTED)
+
+    assert session.posts == ["login", "refresh", "login", "refresh", "login"]
+    assert EventStreamStatus.CONNECTED in statuses
+    assert EventStreamStatus.RECONNECT_FAILED not in statuses
+
+
+@pytest.mark.asyncio
 async def test_ws_reader_gives_up_when_login_is_rejected(monkeypatch: pytest.MonkeyPatch) -> None:
     session = FakePortalSession()
     session.queue_post(401)
