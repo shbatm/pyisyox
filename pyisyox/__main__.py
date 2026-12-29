@@ -82,9 +82,10 @@ async def main(args: argparse.Namespace) -> int:
             return 1
 
         _LOGGER.info(
-            "Connected to %s (uuid=%s, version=%s)",
+            "Connected to %s (uuid=%s, IoX=%s, eisy-ui=%s)",
             args.url,
             controller.config.uuid,
+            controller.firmware_version,
             controller.config.version,
         )
         _LOGGER.info("Loaded %d node(s)", len(controller.nodes))

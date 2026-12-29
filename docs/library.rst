@@ -148,6 +148,10 @@ HTTP client and load records
     :no-index:
     :members:
 
+.. autoclass:: pyisyox.PackageRecord
+    :no-index:
+    :members:
+
 Wire-vocabulary enums used in mutation request bodies:
 
 .. autoclass:: pyisyox.NodeType

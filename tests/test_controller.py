@@ -14,11 +14,13 @@ import aiohttp
 import pytest
 
 from pyisyox.auth import LocalAuth, PortalAuth
+from pyisyox.client import LoadResult
 from pyisyox.constants import EventStreamStatus
 from pyisyox.controller import Controller, ControllerNotConnectedError
 from pyisyox.runtime import ProgramCommand
 from pyisyox.runtime.events import Event, EventDispatcher, NodeLifecycleAction, NodeLifecycleEvent
 from pyisyox.runtime.ws import WebSocketEventStream
+from pyisyox.testing import make_controller, make_load_result, make_package_record
 from tests.test_client.conftest import FakeSession as FakeHttpSession
 from tests.test_runtime.test_ws import FakeWebSocket, FakeWSMessage
 
@@ -1582,3 +1584,54 @@ async def test_stop_swallows_auth_close_error() -> None:
     # Must not raise.
     await controller.stop()
     assert controller.connected is False
+
+
+# --- packages / firmware version ------------------------------------------
+
+
+def test_firmware_version_comes_from_the_iox_package() -> None:
+    """``config.version`` is eisy-ui's own version."""
+    controller = make_controller(
+        make_load_result(
+            version="1.4.13",
+            packages={
+                "isy": make_package_record("isy", "6.1.2_18", "6.1.2_33"),
+                "eisyui": make_package_record("eisyui", "1.4.13"),
+            },
+        )
+    )
+    assert controller.firmware_version == "6.1.2_18"
+    assert controller.to_dict()["packages"]["isy"] == {"current": "6.1.2_18", "available": "6.1.2_33"}
+
+
+def test_firmware_version_unknown_without_packages() -> None:
+    assert make_controller(make_load_result()).firmware_version is None
+
+
+@pytest.mark.asyncio
+async def test_refresh_packages(monkeypatch: pytest.MonkeyPatch) -> None:
+    controller = make_controller(make_load_result(packages={"isy": make_package_record("isy", "6.1.0")}))
+    fresh = {"isy": make_package_record("isy", "6.1.1")}
+
+    async def _packages() -> dict:
+        return fresh
+
+    monkeypatch.setattr(controller._client, "get_packages", _packages)
+    assert await controller.refresh_packages() == fresh
+    assert controller.firmware_version == "6.1.1"
+
+
+@pytest.mark.parametrize("fresh_version", ["6.1.1", None])
+@pytest.mark.asyncio
+async def test_refresh_keeps_packages_when_unavailable(
+    monkeypatch: pytest.MonkeyPatch, fresh_version: str | None
+) -> None:
+    controller = make_controller(make_load_result(packages={"isy": make_package_record("isy", "6.1.0")}))
+    packages = {"isy": make_package_record("isy", fresh_version)} if fresh_version else {}
+
+    async def _load(_config: object) -> LoadResult:
+        return make_load_result(packages=packages)
+
+    monkeypatch.setattr(controller._client, "load", _load)
+    await controller.refresh()
+    assert controller.firmware_version == (fresh_version or "6.1.0")
