@@ -132,7 +132,7 @@ concurrent first-use callers (lock-then-recheck inside `IoXClient`).
 
 ### Phase 3 — Parallel load fan-out
 
-`asyncio.gather(...)` fires the next nine requests in parallel:
+`asyncio.gather(...)` fires these requests in parallel:
 
 | #   | Endpoint                                               | Shape | Used for                                                                                                                                     |
 | --- | ------------------------------------------------------ | ----- | -------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -145,8 +145,10 @@ concurrent first-use callers (lock-then-recheck inside `IoXClient`).
 | 7   | `GET /api/variables/1`                                 | JSON  | Integer variables with names + timestamps.                                                                                                   |
 | 8   | `GET /api/variables/2`                                 | JSON  | State variables.                                                                                                                             |
 | 9   | `GET /rest/networking/resources` (optional)            | XML   | Network resources, if the module is enabled. A 404 / 503 here is tolerated — the load doesn't abort if the module isn't installed.           |
+| 10  | `GET /api/groups/links` (optional)                     | JSON  | Scene link targets. Older eisy-ui versions serve them from `/api/groups`.                                                                    |
+| 11  | `GET /api/system/packages` (optional)                  | JSON  | Installed and available package versions, including IoX itself (`isy`).                                                                      |
 
-Total: **8–9 HTTP requests in parallel**, plus the config call from
+Total: **about 10 HTTP requests in parallel**, plus the config call from
 Phase 1, plus (if requested) the WebSocket upgrade.
 
 After the gather:

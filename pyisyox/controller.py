@@ -31,9 +31,11 @@ from typing import TYPE_CHECKING, Any
 import aiohttp
 
 from pyisyox.client import (
+    IOX_PACKAGE,
     ClientError,
     IoXClient,
     NodeType,
+    PackageRecord,
     VariableField,
     VariableRecord,
 )
@@ -265,6 +267,30 @@ class Controller:
         return self._loaded_or_raise().config
 
     @property
+    def packages(self) -> dict[str, PackageRecord]:
+        """System packages by name, as of the last load or
+        :meth:`refresh_packages`. Empty if the controller didn't list them."""
+        return self._loaded_or_raise().packages
+
+    @property
+    def firmware_version(self) -> str | None:
+        """IoX version (e.g. ``"6.1.2_18"``), or ``None`` if the controller
+        didn't report its packages.
+
+        This is the installed version. If another version is still running,
+        it is that one, without the ``_NN`` suffix (e.g. ``"6.0.5"``).
+
+        ``config.version`` is the eisy-ui version, which is numbered
+        separately.
+        """
+        package = self.packages.get(IOX_PACKAGE)
+        if package is None:
+            return None
+        if not package.is_running:
+            return package.running_version
+        return package.current_version or None
+
+    @property
     def name(self) -> str:
         """User-assigned controller name (e.g. ``"Main eisy"``).
 
@@ -423,6 +449,11 @@ class Controller:
         return {
             "name": self.name,
             "config": asdict(self.config),
+            "firmware_version": self.firmware_version,
+            "packages": {
+                name: {"current": pkg.current_version, "available": pkg.available_version}
+                for name, pkg in self.packages.items()
+            },
             "connected": self.connected,
             "websocket": {
                 "status": ws.status.value if ws is not None else None,
@@ -641,7 +672,25 @@ class Controller:
         loaded.triggers = fresh.triggers
         loaded.variables = fresh.variables
         loaded.network_resources = fresh.network_resources
+        # An empty result means the list was unavailable, not that every
+        # package is gone.
+        if fresh.packages:
+            loaded.packages = fresh.packages
         return diff
+
+    async def refresh_packages(self) -> dict[str, PackageRecord]:
+        """Re-fetch the system packages, e.g. after an upgrade event or a
+        reconnect.
+
+        This reads what the controller already knows. It doesn't make the
+        controller check its repository for new versions.
+        """
+        loaded = self._loaded_or_raise()
+        client = self._client
+        if client is None:  # pragma: no cover — connect() sets both
+            raise ControllerNotConnectedError("controller has no client")
+        loaded.packages = await client.get_packages()
+        return loaded.packages
 
     async def send_program_command(self, program_id: str, command: ProgramCommand | str) -> None:
         """Send a program / folder command via the legacy REST endpoint.

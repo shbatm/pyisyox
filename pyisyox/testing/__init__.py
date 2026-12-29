@@ -57,6 +57,7 @@ from pyisyox.client import (
     NetworkResourceRecord,
     NodePropertyValue,
     NodeRecord,
+    PackageRecord,
     ProgramRecord,
     VariableRecord,
 )
@@ -301,6 +302,24 @@ def make_variable_record(
 # ---------------------------------------------------------------------------
 
 
+def make_package_record(
+    name: str,
+    current_version: str = "6.1.0_1",
+    available_version: str | None = None,
+    *,
+    description: str = "",
+    running_version: str | None = None,
+) -> PackageRecord:
+    """Build a system package; up to date unless ``available_version`` is given."""
+    return PackageRecord(
+        name=name,
+        current_version=current_version,
+        available_version=current_version if available_version is None else available_version,
+        description=description,
+        running_version=running_version,
+    )
+
+
 def make_load_result(
     *,
     uuid: str = DEFAULT_UUID,
@@ -312,6 +331,7 @@ def make_load_result(
     program_folders: dict[str, ProgramRecord] | None = None,
     variables: dict[str, dict[str, VariableRecord]] | None = None,
     network_resources: dict[str, NetworkResourceRecord] | None = None,
+    packages: dict[str, PackageRecord] | None = None,
 ) -> LoadResult:
     """Assemble a :class:`LoadResult` shaped like a real
     ``IoXClient.connect()`` output — but populated directly without
@@ -339,6 +359,7 @@ def make_load_result(
         triggers=[],
         variables=variables or {"1": {}, "2": {}},
         network_resources=network_resources or {},
+        packages=packages or {},
     )
 
 

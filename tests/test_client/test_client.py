@@ -3,6 +3,7 @@ load orchestration, and the JSON+XML round-trip against scripted responses."""
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import json
 import time
@@ -244,14 +245,15 @@ async def test_connect_runs_full_load_with_real_profile_fixture(session: FakeSes
     assert list(result.network_resources) == ["1"]
     assert result.network_resources["1"].name == "Reboot Router"
 
-    # Total HTTP cost: 1 (config setup) + 1 (login setup) + 9 (parallel
-    # fan-out) = 11 calls. The fan-out covers: profiles, /api/nodes
+    # Total HTTP cost: 1 (config setup) + 1 (login setup) + 10 (parallel
+    # fan-out) = 12 calls. The fan-out covers: profiles, /api/nodes
     # (which now carries groups + folders too, see #127), /rest/status,
     # /api/programs, /api/triggers, /api/variables/1, /api/variables/2,
-    # /rest/networking/resources, /api/groups/links (link-target enrichment).
+    # /rest/networking/resources, /api/groups/links (link-target enrichment),
+    # /api/system/packages.
     # Still constant w.r.t. node-server count.
     fanout = [c for c in session.calls if c[0] == "GET" and c[1] not in ("/api/config",)]
-    assert len(fanout) == 9
+    assert len(fanout) == 10
 
 
 def _empty_fanout_routes(session: FakeSession) -> None:
@@ -529,3 +531,97 @@ async def test_group_links_unavailable(session: FakeSession) -> None:
     session.set_route("GET", "/api/groups/links", 404, _NOT_FOUND)
     session.set_route("GET", "/api/groups", 404, _NOT_FOUND)
     assert await _group_links(session) == {}
+
+
+# --- system packages --------------------------------------------------------
+
+_PACKAGES = {
+    "successful": True,
+    "data": {
+        "packages": [
+            {
+                "name": "isy",
+                "currentVersion": "6.1.2_18",
+                "availableVersion": "6.1.2_33",
+                "pkgDescr": "Release notes",
+            },
+            {
+                "name": "mosquitto",
+                "currentVersion": "2.0.18",
+                "availableVersion": "2.0.18",
+                "pkgDescr": None,
+            },
+            {"name": "gone", "currentVersion": "1.0", "availableVersion": None, "pkgDescr": None},
+        ]
+    },
+}
+
+
+@pytest.mark.asyncio
+async def test_get_packages(session: FakeSession) -> None:
+    session.set_route("GET", "/api/system/packages", 200, _PACKAGES)
+    session.set_route("GET", "/rest/config", 404)
+    client = IoXClient(BASE, LocalAuth("admin", "p"), session)  # type: ignore[arg-type]
+    packages = await client.get_packages()
+
+    assert packages["isy"].current_version == "6.1.2_18"
+    assert packages["isy"].available_version == "6.1.2_33"
+    assert packages["isy"].description == "Release notes"
+    assert {name: pkg.update_available for name, pkg in packages.items()} == {
+        "isy": True,
+        "mosquitto": False,
+        "gone": False,
+    }
+
+
+_REST_CONFIG = "<configuration><app>IoX</app><app_version>{}</app_version></configuration>"
+
+
+@pytest.mark.parametrize(
+    ("body", "running", "is_running"),
+    [
+        (_REST_CONFIG.format("6.1.2"), "6.1.2", True),
+        (_REST_CONFIG.format("6.0.5"), "6.0.5", False),
+        ("<configuration/>", None, True),
+        ("not xml", None, True),
+    ],
+)
+@pytest.mark.asyncio
+async def test_get_packages_reads_the_running_version(
+    session: FakeSession, body: str, running: str | None, is_running: bool
+) -> None:
+    session.set_route("GET", "/api/system/packages", 200, _PACKAGES)
+    session.set_route("GET", "/rest/config", 200, body)
+    client = IoXClient(BASE, LocalAuth("admin", "p"), session)  # type: ignore[arg-type]
+    packages = await client.get_packages()
+    assert packages["isy"].running_version == running
+    assert packages["isy"].is_running is is_running
+    assert packages["mosquitto"].is_running
+
+
+@pytest.mark.parametrize(
+    ("status", "body"),
+    [(404, None), (500, None), (200, "not json"), (200, {"successful": False, "data": None})],
+)
+@pytest.mark.asyncio
+async def test_load_tolerates_missing_packages(
+    session: FakeSession, status: int, body: str | dict | None
+) -> None:
+    session.set_route("GET", "/api/system/packages", status, body)
+    client = IoXClient(BASE, LocalAuth("admin", "p"), session)  # type: ignore[arg-type]
+    assert await client._get_packages_or_empty() == {}
+
+
+@pytest.mark.asyncio
+async def test_load_does_not_wait_for_a_busy_package_manager(
+    session: FakeSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("pyisyox.client._PACKAGES_LOAD_TIMEOUT", 0.01)
+    client = IoXClient(BASE, LocalAuth("admin", "p"), session)  # type: ignore[arg-type]
+
+    async def _hang(_path: str) -> None:
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(client, "_get_json", _hang)
+    async with asyncio.timeout(1):
+        assert await client._get_packages_or_empty() == {}

@@ -49,6 +49,11 @@ class FakeSession:
             200, _to_body({"successful": True, "data": {"groups": []}})
         )
 
+        # Optional too; tests about packages override it.
+        self._defaults[("GET", "/api/system/packages")] = FakeResponse(
+            200, _to_body({"successful": True, "data": {"packages": []}})
+        )
+
     # --- scripting -----------------------------------------------------
 
     def set_route(self, method: str, path: str, status: int, body: str | dict | None = None) -> None:

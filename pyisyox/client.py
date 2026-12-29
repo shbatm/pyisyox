@@ -45,9 +45,11 @@ from pyisyox.paths import (
     NODE_ENABLE_PATH,
     NODE_ITEM_PATH,
     NODES_PATH,
+    PACKAGES_PATH,
     PROFILES_PATH,
     PROGRAM_COMMAND_PATH,
     PROGRAMS_PATH,
+    REST_CONFIG_PATH,
     REST_STATUS_PATH,
     TRIGGERS_PATH,
     VARIABLE_ITEM_PATH,
@@ -117,11 +119,62 @@ class VariableField(StrEnum):
 
 @dataclass(slots=True, frozen=True)
 class ControllerConfig:
-    """Subset of ``/api/config`` that the rest of the load flow needs."""
+    """Subset of ``/api/config`` that the rest of the load flow needs.
+
+    ``version`` is the version of **eisy-ui**, not of IoX. See
+    :attr:`pyisyox.Controller.firmware_version` for that.
+    """
 
     uuid: str
     version: str
     portal_host: str | None = None
+
+
+#: ``PackageRecord.name`` of the IoX firmware itself.
+IOX_PACKAGE = "isy"
+
+#: Seconds the initial load waits for the package list. It is optional, and
+#: the controller's package manager can be busy during an upgrade.
+_PACKAGES_LOAD_TIMEOUT = 10.0
+
+#: Seconds to wait for ``/rest/config`` when reading the packages.
+_RUNNING_VERSION_TIMEOUT = 5
+
+
+@dataclass(slots=True)
+class PackageRecord:
+    """One system package from ``/api/system/packages``.
+
+    ``available_version`` is what the controller last learned from its
+    package repository, so it can lag behind the newest release.
+    """
+
+    name: str
+    current_version: str = ""
+    available_version: str = ""
+    #: Release notes, as text with some HTML. Empty for third-party packages.
+    description: str = ""
+    #: Version that is running, e.g. ``"6.1.2"``. Only known for IoX, and
+    #: only when the controller reported it.
+    running_version: str | None = None
+
+    @property
+    def is_running(self) -> bool:
+        """``False`` if the controller still runs another version.
+
+        The package list describes what is installed. After an upgrade that
+        didn't finish, the old version can still be the one that runs. The
+        running version has no ``_NN`` suffix, so a change in only the suffix
+        goes unnoticed.
+        """
+        return self.running_version is None or (
+            self.current_version.partition("_")[0] == self.running_version.partition("_")[0]
+        )
+
+    @property
+    def update_available(self) -> bool:
+        """Whether the controller knows of a different version to install."""
+        return bool(self.available_version) and self.available_version != self.current_version
 
 
 @dataclass(slots=True)
@@ -352,6 +405,7 @@ class LoadResult:
     variables: dict[str, dict[str, VariableRecord]]
     network_resources: dict[str, NetworkResourceRecord]
     root_name: str = ""
+    packages: dict[str, PackageRecord] = field(default_factory=dict)
 
 
 class IoXClient:
@@ -420,6 +474,7 @@ class IoXClient:
         profile_raw: Any
         nodes_raw: Any
         api_groups_raw: Any
+        packages: Any
         (
             profile_raw,
             nodes_raw,
@@ -430,6 +485,7 @@ class IoXClient:
             vars_state_raw,
             networking_xml,
             api_groups_raw,
+            packages,
         ) = await asyncio.gather(
             self._get_json(PROFILES_PATH),
             self._get_json(NODES_PATH),
@@ -446,6 +502,7 @@ class IoXClient:
             # Enriches group membership with per-member scene-target
             # intent. Optional — without it groups keep legacy aggregation.
             self._get_group_links(),
+            self._get_packages_or_empty(),
         )
 
         profile = Profile.load_from_json(profile_raw)
@@ -479,6 +536,7 @@ class IoXClient:
             },
             network_resources=parse_rest_networking_resources(networking_xml),
             root_name=root_name,
+            packages=packages,
         )
 
     #: Family id → ordered ``def/get`` path candidates for radios whose
@@ -657,6 +715,36 @@ class IoXClient:
             return await self._get_json(path)
         except HTTPError as exc:
             _LOGGER.debug("optional endpoint %s unavailable: %s", path, exc)
+            return {}
+
+    async def get_packages(self) -> dict[str, PackageRecord]:
+        """Fetch the installed and available system packages by name."""
+        payload = await self._get_json(PACKAGES_PATH)
+        if not isinstance(payload, dict) or not payload.get("successful"):
+            raise ClientError(f"unexpected response from {PACKAGES_PATH}")
+        packages = parse_api_packages(payload.get("data"))
+        if (iox := packages.get(IOX_PACKAGE)) is not None:
+            iox.running_version = await self._get_running_version()
+        return packages
+
+    async def _get_running_version(self) -> str | None:
+        """Version of the IoX process, or ``None`` if it can't be read."""
+        try:
+            async with asyncio.timeout(_RUNNING_VERSION_TIMEOUT):
+                body = await self._get_text(REST_CONFIG_PATH)
+            root = ET.fromstring(body)  # noqa: S314 — eisy LAN traffic
+        except (ClientError, ET.ParseError, TimeoutError) as exc:
+            _LOGGER.debug("running IoX version unavailable: %r", exc)
+            return None
+        return (root.findtext("app_version") or "").strip() or None
+
+    async def _get_packages_or_empty(self) -> Any:
+        """``get_packages`` that never holds up or aborts the load."""
+        try:
+            async with asyncio.timeout(_PACKAGES_LOAD_TIMEOUT):
+                return await self.get_packages()
+        except (ClientError, TimeoutError) as exc:
+            _LOGGER.debug("package list unavailable: %r", exc)
             return {}
 
     async def _get_group_links(self) -> Any:
@@ -1326,6 +1414,21 @@ def parse_rest_status(xml: str) -> dict[str, dict[str, NodePropertyValue]]:
             )
         out[addr] = props
     return out
+
+
+def parse_api_packages(data: Any) -> dict[str, PackageRecord]:
+    """Decode the ``/api/system/packages`` payload, keyed by package name."""
+    entries = data.get("packages") if isinstance(data, dict) else None
+    return {
+        str(entry["name"]): PackageRecord(
+            name=str(entry["name"]),
+            current_version=str(entry.get("currentVersion") or ""),
+            available_version=str(entry.get("availableVersion") or ""),
+            description=str(entry.get("pkgDescr") or ""),
+        )
+        for entry in entries or []
+        if isinstance(entry, dict) and entry.get("name")
+    }
 
 
 def merge_status_into_nodes(
