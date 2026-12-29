@@ -119,7 +119,9 @@ least "glue":
   `add_status_listener`, `add_node_lifecycle_listener`,
   `add_program_status_listener`, `add_variable_table_change_listener` —
   each returns an unsubscribe callable.
-- **Refresh:** `refresh()` re-runs the full load;
+- **Refresh:** `refresh()` re-runs the full load and updates records in
+  place (`refresh.py`), `refresh_nodes()` / `refresh_programs()` only
+  that part; all return a `RefreshResult`;
   `refresh_variables(var_type)` re-fetches one variable table in place;
   `refresh_profile()` re-fetches `/rest/profiles` and reports a
   `ProfileMergeResult`.

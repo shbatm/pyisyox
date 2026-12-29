@@ -562,8 +562,9 @@ async def test_refresh_replaces_node_registry_in_place() -> None:
     assert "extra_node" in controller.nodes
     # Same dict object — dispatcher binding stays valid.
     assert id(controller._loaded.nodes) == nodes_dict_id
-    # No profile change in this test; diff is empty.
-    assert diff.changed is False
+    assert diff.nodes.added == {"extra_node"}
+    assert diff.changed
+    assert not diff.profile_changed
 
     await controller.stop()
 

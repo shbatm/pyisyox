@@ -41,6 +41,7 @@ from pyisyox.client import (
 )
 from pyisyox.helpers.session import build_sslcontext
 from pyisyox.paths import PROFILES_PATH, SUBSCRIBE_PATH
+from pyisyox.refresh import RefreshResult, merge_registry, snapshot
 from pyisyox.runtime.events import EventDispatcher
 from pyisyox.runtime.folder import Folder
 from pyisyox.runtime.group import Group
@@ -55,7 +56,8 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
     from pyisyox.auth import Auth
-    from pyisyox.client import ControllerConfig, LoadResult
+    from pyisyox.client import ControllerConfig, LoadResult, NodeTree
+    from pyisyox.refresh import RegistrySnapshot
     from pyisyox.runtime.events import (
         Event,
         EventListener,
@@ -95,6 +97,7 @@ class Controller:
         "_dispatcher",
         "_loaded",
         "_owns_session",
+        "_refresh_lock",
         "_session",
         "_tls_version",
         "_verify_ssl",
@@ -148,6 +151,8 @@ class Controller:
         self._dispatcher: EventDispatcher | None = None
         self._ws: WebSocketEventStream | None = None
         self._loaded: LoadResult | None = None
+        # One refresh at a time, or the older of two could finish last.
+        self._refresh_lock = asyncio.Lock()
         # Strong-ref jail for fire-and-forget tasks (auto-refresh on
         # variable-table-change). Without a reference asyncio may GC
         # the task before it runs to completion. Tasks remove
@@ -629,54 +634,103 @@ class Controller:
 
     # --- mutation -----------------------------------------------------
 
-    async def refresh(self) -> ProfileMergeResult:
-        """Re-run the parallel load fan-out and merge results into the
-        live :class:`LoadResult`.
+    async def refresh(self) -> RefreshResult:
+        """Load everything again and merge it into the live data.
 
         Use after a :class:`NodeLifecycleEvent` with
         ``requires_reload=True`` to absorb the new node tree without
-        re-authenticating. The live :class:`Profile` is mutated in
-        place (see :meth:`Profile.merge`); the ``nodes`` /  ``groups``
-        / ``folders`` / ``programs`` / ``triggers`` / ``variables``
-        registries on the LoadResult are updated to match the fresh
-        snapshot. The dispatcher's binding to ``LoadResult.nodes``
-        survives because we mutate the dict in place.
+        re-authenticating. Existing records are updated in place, so
+        handles from before the refresh (:class:`Node`, ...) keep getting
+        live updates. A handle of something that was removed stays as it
+        was. Values that an event changed during the load are kept.
 
         Returns:
-            The :class:`ProfileMergeResult` from the schema merge —
-            useful for tracking which nodedefs changed.
+            What was added, changed and removed.
 
         Raises:
             ControllerNotConnectedError: When called before :meth:`connect`.
+            ClientError / aiohttp.ClientError: The load failed. The live
+                data is unchanged.
         """
-        loaded = self._loaded_or_raise()
-        client = self._client
-        if client is None:  # pragma: no cover — connect() sets both
-            raise ControllerNotConnectedError("controller has no client")
-        fresh = await client.load(loaded.config)
+        async with self._refresh_lock:
+            loaded, client = self._loaded_and_client()
+            nodes = snapshot(loaded.nodes)
+            groups = snapshot(loaded.groups)
+            folders = snapshot(loaded.folders)
+            programs = snapshot(loaded.programs)
+            variables = {type_id: snapshot(bucket) for type_id, bucket in loaded.variables.items()}
+            resources = snapshot(loaded.network_resources)
 
-        diff = loaded.profile.merge(fresh.profile)
+            fresh = await client.load(loaded.config)
 
-        # Mutate node registry in place so the EventDispatcher's
-        # binding stays valid. Other registries can be replaced.
-        loaded.nodes.clear()
-        loaded.nodes.update(fresh.nodes)
-        loaded.groups = fresh.groups
-        # groups is replaced (not mutated in place), so the dispatcher's
-        # member→groups reverse index must be rebuilt or post-reload
-        # scene-membership changes would be missed.
-        if self._dispatcher is not None:
-            self._dispatcher.update_groups(fresh.groups)
-        loaded.folders = fresh.folders
-        loaded.programs = fresh.programs
-        loaded.triggers = fresh.triggers
-        loaded.variables = fresh.variables
-        loaded.network_resources = fresh.network_resources
-        # An empty result means the list was unavailable, not that every
-        # package is gone.
-        if fresh.packages:
-            loaded.packages = fresh.packages
-        return diff
+            result = RefreshResult(**asdict(loaded.profile.merge(fresh.profile)))
+            self._merge_node_tree(loaded, fresh, (nodes, groups, folders), result)
+            result.programs = merge_registry(loaded.programs, fresh.programs, programs)
+            loaded.triggers = fresh.triggers
+            for type_id, bucket in fresh.variables.items():
+                changes = merge_registry(
+                    loaded.variables.setdefault(type_id, {}), bucket, variables.get(type_id, {})
+                )
+                result.variables.added |= {f"{type_id}.{key}" for key in changes.added}
+                result.variables.removed |= {f"{type_id}.{key}" for key in changes.removed}
+                result.variables.changed |= {f"{type_id}.{key}": val for key, val in changes.changed.items()}
+            result.network_resources = merge_registry(
+                loaded.network_resources, fresh.network_resources, resources
+            )
+            # An empty result means the list was unavailable, not that every
+            # package is gone.
+            if fresh.packages:
+                loaded.packages = fresh.packages
+            return result
+
+    async def refresh_nodes(self) -> RefreshResult:
+        """Read the nodes, scenes with their links, and folders again.
+
+        Like :meth:`refresh`, but without the profile, programs, variables
+        and network resources. A node whose definition is new needs
+        :meth:`refresh`.
+        """
+        async with self._refresh_lock:
+            loaded, client = self._loaded_and_client()
+            before = (snapshot(loaded.nodes), snapshot(loaded.groups), snapshot(loaded.folders))
+            tree = await client.get_node_tree(loaded.profile)
+            result = RefreshResult()
+            self._merge_node_tree(loaded, tree, before, result)
+            return result
+
+    async def refresh_programs(self) -> RefreshResult:
+        """Read the programs, their folders and the triggers again."""
+        async with self._refresh_lock:
+            loaded, client = self._loaded_and_client()
+            before = snapshot(loaded.programs)
+            programs, triggers = await client.get_programs()
+            loaded.triggers = triggers
+            return RefreshResult(programs=merge_registry(loaded.programs, programs, before))
+
+    def _merge_node_tree(
+        self,
+        loaded: LoadResult,
+        fresh: LoadResult | NodeTree,
+        before: tuple[RegistrySnapshot, RegistrySnapshot, RegistrySnapshot],
+        result: RefreshResult,
+    ) -> None:
+        """Merge nodes, groups and folders, and tell the dispatcher."""
+        if not fresh.group_links_available:
+            # Without links every scene would fall back to all its members.
+            for address, group in fresh.groups.items():
+                if (known := loaded.groups.get(address)) is not None:
+                    group.member_intents = known.member_intents
+                    group.targets_resolved = known.targets_resolved
+        nodes, groups, folders = before
+        result.nodes = merge_registry(loaded.nodes, fresh.nodes, nodes)
+        result.groups = merge_registry(loaded.groups, fresh.groups, groups)
+        result.folders = merge_registry(loaded.folders, fresh.folders, folders)
+        loaded.root_name = fresh.root_name
+        if self._dispatcher is not None and self._loaded is loaded:
+            self._dispatcher.update_groups(loaded.groups)
+
+    def _loaded_and_client(self) -> tuple[LoadResult, IoXClient]:
+        return self._loaded_or_raise(), self._client_or_raise()
 
     async def upgrade_system(self) -> None:
         """Install every available package update (IoX, eisy-ui, …).
@@ -840,27 +894,18 @@ class Controller:
         return Variable.from_record(record, client)
 
     async def refresh_variables(self, var_type: int | str) -> None:
-        """Re-fetch one variable type and mutate the registry in place.
-
-        Wire shape: ``GET /api/variables/{type}``. Mutates
-        ``self._loaded.variables[type]`` in place (clear + update) so
-        the dispatcher's binding to the same dict survives — a full
-        :meth:`refresh` would replace the dict and break per-record
-        WS overlay routing.
+        """Read one variable type again and merge it into the live data.
 
         Used internally by the auto-wired
         ``VARIABLE_TABLE_CHANGED`` listener; also callable directly
         when a consumer wants to force a re-sync.
         """
-        loaded = self._loaded_or_raise()
-        client = self._client
-        if client is None:  # pragma: no cover
-            raise ControllerNotConnectedError("controller has no client")
-        type_str = str(var_type)
-        fresh = await client.get_variables_type(type_str)
-        bucket = loaded.variables.setdefault(type_str, {})
-        bucket.clear()
-        bucket.update(fresh)
+        type_id = str(var_type)
+        async with self._refresh_lock:
+            loaded, client = self._loaded_and_client()
+            bucket = loaded.variables.setdefault(type_id, {})
+            before = snapshot(bucket)
+            merge_registry(bucket, await client.get_variables_type(type_id), before)
 
     def _on_variable_table_changed(self, event: VariableTableChangeEvent) -> None:
         """Auto-wired listener: refresh the affected variable type.

@@ -408,6 +408,20 @@ class LoadResult:
     network_resources: dict[str, NetworkResourceRecord]
     root_name: str = ""
     packages: dict[str, PackageRecord] = field(default_factory=dict)
+    #: ``False`` if the controller didn't return any scene links, so that
+    #: ``GroupRecord.member_intents`` is empty for lack of data.
+    group_links_available: bool = True
+
+
+@dataclass(slots=True)
+class NodeTree:
+    """Nodes, scenes and folders, from :meth:`IoXClient.get_node_tree`."""
+
+    nodes: dict[str, NodeRecord]
+    groups: dict[str, GroupRecord]
+    folders: dict[str, FolderRecord]
+    root_name: str = ""
+    group_links_available: bool = True
 
 
 class IoXClient:
@@ -474,24 +488,21 @@ class IoXClient:
         # ``gather`` is only typed per result up to 6 awaitables; past
         # that every result gets the joined type (``str | Any``).
         profile_raw: Any
-        nodes_raw: Any
-        api_groups_raw: Any
+        tree: Any
+        networking_xml: Any
         packages: Any
         (
             profile_raw,
-            nodes_raw,
-            status_xml,
+            tree,
             programs_raw,
             triggers_raw,
             vars_int_raw,
             vars_state_raw,
             networking_xml,
-            api_groups_raw,
             packages,
         ) = await asyncio.gather(
             self._get_json(PROFILES_PATH),
-            self._get_json(NODES_PATH),
-            self._get_text(REST_STATUS_PATH),
+            self._get_node_tree(),
             self._get_json(PROGRAMS_PATH),
             self._get_json(TRIGGERS_PATH),
             self._get_json(VARIABLES_TYPE_PATH.format(type_id="1")),
@@ -501,31 +512,18 @@ class IoXClient:
             # the parser; we don't want a 404 here to abort load, so
             # we fall back to an empty document on HTTP errors.
             self._get_text_or_empty(NETWORKING_RESOURCES_PATH),
-            # Enriches group membership with per-member scene-target
-            # intent. Optional — without it groups keep legacy aggregation.
-            self._get_group_links(),
             self._get_packages_or_empty(),
         )
 
         profile = Profile.load_from_json(profile_raw)
-        nodes = parse_api_nodes(nodes_raw)
-        merge_status_into_nodes(nodes, parse_rest_status(status_xml))
-        # /api/nodes JSON carries the full node + group + folder tree
-        # (each entry tagged with ``nodeType``) — see issue #127. The
-        # legacy ``/rest/nodes`` XML round-trip is dropped from the
-        # fan-out; ``parse_rest_nodes_groups_folders`` stays exported
-        # for LocalAuth (which doesn't expose ``/api/*``) and external
-        # consumers that prefer the XML surface.
-        groups, folders, root_name = parse_api_nodes_groups_folders(nodes_raw)
-        apply_group_link_targets(groups, api_groups_raw)
-        await self._load_dynamic_zwave_nodedefs(profile, nodes)
+        await self._load_dynamic_zwave_nodedefs(profile, tree.nodes)
 
         return LoadResult(
             config=config,
             profile=profile,
-            nodes=nodes,
-            groups=groups,
-            folders=folders,
+            nodes=tree.nodes,
+            groups=tree.groups,
+            folders=tree.folders,
             programs=parse_api_programs(_unwrap_data(programs_raw, source=PROGRAMS_PATH)),
             triggers=_unwrap_data(triggers_raw, source=TRIGGERS_PATH),
             variables={
@@ -537,8 +535,55 @@ class IoXClient:
                 ),
             },
             network_resources=parse_rest_networking_resources(networking_xml),
-            root_name=root_name,
+            root_name=tree.root_name,
             packages=packages,
+            group_links_available=tree.group_links_available,
+        )
+
+    async def _get_node_tree(self) -> NodeTree:
+        """Fetch nodes with their status, scenes with their links, and folders."""
+        nodes_raw, status_xml, links = await asyncio.gather(
+            self._get_json(NODES_PATH),
+            self._get_text(REST_STATUS_PATH),
+            # Enriches group membership with per-member scene-target
+            # intent. Optional — without it groups keep legacy aggregation.
+            self._get_group_links(),
+        )
+        nodes = parse_api_nodes(nodes_raw)
+        merge_status_into_nodes(nodes, parse_rest_status(status_xml))
+        # /api/nodes JSON carries the full node + group + folder tree
+        # (each entry tagged with ``nodeType``) — see issue #127. The
+        # legacy ``/rest/nodes`` XML round-trip is dropped from the
+        # fan-out; ``parse_rest_nodes_groups_folders`` stays exported
+        # for LocalAuth (which doesn't expose ``/api/*``) and external
+        # consumers that prefer the XML surface.
+        groups, folders, root_name = parse_api_nodes_groups_folders(nodes_raw)
+        apply_group_link_targets(groups, links)
+        return NodeTree(
+            nodes=nodes,
+            groups=groups,
+            folders=folders,
+            root_name=root_name,
+            group_links_available=bool(links),
+        )
+
+    async def get_node_tree(self, profile: Profile) -> NodeTree:
+        """Fetch nodes, scenes and folders.
+
+        Z-Wave nodedefs that ``profile`` doesn't have yet are added to it.
+        """
+        tree = await self._get_node_tree()
+        await self._load_dynamic_zwave_nodedefs(profile, tree.nodes)
+        return tree
+
+    async def get_programs(self) -> tuple[dict[str, ProgramRecord], list[dict[str, Any]]]:
+        """Fetch the programs with their folders, and the raw triggers."""
+        programs_raw, triggers_raw = await asyncio.gather(
+            self._get_json(PROGRAMS_PATH), self._get_json(TRIGGERS_PATH)
+        )
+        return (
+            parse_api_programs(_unwrap_data(programs_raw, source=PROGRAMS_PATH)),
+            _unwrap_data(triggers_raw, source=TRIGGERS_PATH),
         )
 
     #: Family id → ordered ``def/get`` path candidates for radios whose

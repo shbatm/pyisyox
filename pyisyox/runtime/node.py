@@ -69,7 +69,7 @@ class Node:
     automatically from the parsed :class:`Profile`.
     """
 
-    __slots__ = ("_client", "_nodedef", "_profile", "_record")
+    __slots__ = ("_client", "_nodedef", "_nodedef_key", "_profile", "_record")
 
     def __init__(
         self,
@@ -81,6 +81,7 @@ class Node:
         """Store the components needed for state reads and command sends."""
         self._record = record
         self._nodedef = nodedef
+        self._nodedef_key = self._record_nodedef_key
         self._profile = profile
         self._client = client
 
@@ -161,9 +162,9 @@ class Node:
         ``None`` when the nodedef is unresolved, doesn't define the
         property, or references an editor the profile doesn't carry.
         """
-        if self._nodedef is None:
+        if self.nodedef is None:
             return None
-        slot = self._nodedef.properties.get(prop_id)
+        slot = self.nodedef.properties.get(prop_id)
         if slot is None or not slot.editor_id:
             return None
         return self._profile.find_editor(slot.editor_id, self.family_id, self.instance_id)
@@ -205,7 +206,15 @@ class Node:
     @property
     def nodedef(self) -> NodeDef | None:
         """The resolved :class:`NodeDef`, or ``None`` if unresolved."""
+        if (key := self._record_nodedef_key) != self._nodedef_key:
+            # A refresh gave the node another type.
+            self._nodedef = self._profile.find_nodedef(*key)
+            self._nodedef_key = key
         return self._nodedef
+
+    @property
+    def _record_nodedef_key(self) -> tuple[str, str, str]:
+        return (self._record.nodedef_id, self._record.family_id, self._record.instance_id)
 
     @property
     def flag(self) -> int:
@@ -309,12 +318,12 @@ class Node:
            Insteon/Z-Wave dimmers declare ``DON`` with an optional
            on-level param, so they still qualify.
         """
-        if self._nodedef is None:
+        if self.nodedef is None:
             return False
-        on_cmd = next((c for c in self._nodedef.cmds.accepts if c.id == CMD_ON), None)
+        on_cmd = next((c for c in self.nodedef.cmds.accepts if c.id == CMD_ON), None)
         if on_cmd is None or not on_cmd.parameters:
             return False
-        st_prop = self._nodedef.properties.get(PROP_STATUS)
+        st_prop = self.nodedef.properties.get(PROP_STATUS)
         if st_prop is None or st_prop.editor_id is None:
             return False
         editor = self._profile.find_editor(st_prop.editor_id, self.family_id, self.instance_id)
@@ -343,9 +352,9 @@ class Node:
 
     def _has_command(self, cmd_id: str) -> bool:
         """True if ``cmd_id`` appears in this node's ``cmds.accepts``."""
-        if self._nodedef is None:
+        if self.nodedef is None:
             return False
-        return any(c.id == cmd_id for c in self._nodedef.cmds.accepts)
+        return any(c.id == cmd_id for c in self.nodedef.cmds.accepts)
 
     # --- commanding ---------------------------------------------------
 
@@ -362,8 +371,8 @@ class Node:
         coalesced control by its status id. No pairing → unchanged, so
         the existing not-accepted error still surfaces.
         """
-        assert self._nodedef is not None
-        accepts = self._nodedef.cmds.accepts
+        assert self.nodedef is not None
+        accepts = self.nodedef.cmds.accepts
         if any(c.id == command_id for c in accepts):
             return command_id
         # First in accepts order, matching the classifier's coalescing.
@@ -385,7 +394,7 @@ class Node:
         ``/rest/profiles``), params pass through verbatim (numeric →
         int, no UOM) so the node stays controllable without validation.
         """
-        if self._nodedef is None:
+        if self.nodedef is None:
             # No editor / UOM context here, so a fractional param is
             # truncated to int intentionally — nothing can tell the
             # controller how to scale it anyway.
@@ -394,7 +403,7 @@ class Node:
             return
         command_id = self._resolve_accept_command_id(command_id)
         encoded = encode_command_params(
-            nodedef=self._nodedef,
+            nodedef=self.nodedef,
             profile=self._profile,
             family_id=self.family_id,
             instance_id=self.instance_id,

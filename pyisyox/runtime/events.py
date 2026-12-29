@@ -1303,13 +1303,9 @@ class EventDispatcher:
     def update_groups(self, groups: dict[str, GroupRecord]) -> None:
         """(Re)build the member→groups reverse index from a group registry.
 
-        Called from ``__init__`` and again by
-        :meth:`pyisyox.controller.Controller.refresh` — ``refresh()``
-        replaces ``LoadResult.groups`` with a fresh dict (unlike
-        ``nodes``, which is mutated in place), so the index has to be
-        rebuilt or scene-membership changes from a reload lifecycle
-        event would be missed (new members never re-emit; removed
-        members still would).
+        Called from ``__init__`` and again after a refresh, or changes in
+        scene membership would be missed (new members never re-emit;
+        removed members still would).
         """
         members_index: dict[str, list[str]] = {}
         for group_address, group_record in groups.items():
