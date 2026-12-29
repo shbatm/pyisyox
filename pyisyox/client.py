@@ -31,6 +31,7 @@ import aiohttp
 
 from pyisyox.auth import Auth, AuthError
 from pyisyox.constants import CMD_OFF, CMD_OFF_FAST, CMD_ON, CMD_ON_FAST, NodeFlag
+from pyisyox.exceptions import ClientError, HTTPError
 from pyisyox.logging import LOG_VERBOSE
 from pyisyox.paths import (
     CONFIG_PATH,
@@ -86,20 +87,6 @@ _SEND_JSON_METHODS: dict[str, str] = {
     "PUT": "put",
     "DELETE": "delete",
 }
-
-
-class ClientError(Exception):
-    """Base error for client-level failures (HTTP non-2xx, parse errors)."""
-
-
-class HTTPError(ClientError):
-    """Non-2xx response after auth retries are exhausted."""
-
-    def __init__(self, status: int, url: str) -> None:
-        """Capture the failing status code and URL."""
-        super().__init__(f"HTTP {status} from {url}")
-        self.status = status
-        self.url = url
 
 
 class NodeType(StrEnum):

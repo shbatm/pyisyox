@@ -176,8 +176,12 @@ class Controller:
                 updates.
 
         Raises:
-            Any error from :meth:`IoXClient.connect` (auth failure,
-            HTTP failure, malformed payload) propagates unchanged.
+            AuthError: The controller rejected the credentials.
+            ClientError: The controller returned an HTTP error
+                (:class:`HTTPError`) or a malformed response.
+            aiohttp.ClientError: The controller couldn't be reached.
+
+            After a failure, call :meth:`stop` to close the session.
         """
         if self._session is None:
             self._session = self._build_owned_session()
