@@ -56,12 +56,13 @@ async def test_get_text_attaches_local_auth(session: FakeSession) -> None:
 # --- 401 retry ------------------------------------------------------------
 
 
+@pytest.mark.parametrize("status", [401, 403])
 @pytest.mark.asyncio
-async def test_get_text_retries_once_on_401_when_auth_recovers(session: FakeSession) -> None:
-    """First GET returns 401; auth.handle_unauthorized refreshes; the
+async def test_get_text_retries_once_when_auth_recovers(session: FakeSession, status: int) -> None:
+    """First GET rejects the token; auth.handle_unauthorized refreshes; the
     client retries and gets the real 200."""
     sess = session
-    sess.queue("GET", "/api/nodes", 401)
+    sess.queue("GET", "/api/nodes", status)
     sess.queue("GET", "/api/nodes", 200, {"data": {"nodes": {"node": []}}})
 
     # Portal flow: login + (proactive refresh path not triggered) + refresh after 401
@@ -82,6 +83,17 @@ async def test_get_text_retries_once_on_401_when_auth_recovers(session: FakeSess
         ("POST", "/api/jwt/refresh"),
         ("GET", "/api/nodes"),
     ]
+
+
+@pytest.mark.asyncio
+async def test_get_text_reports_403_that_survives_a_fresh_token(session: FakeSession) -> None:
+    """A 403 with a fresh token is about permissions, not credentials."""
+    session.set_route("GET", "/api/nodes", 403)
+    session.queue("POST", "/api/login", 200, _login_body())
+    session.queue("POST", "/api/jwt/refresh", 200, _login_body())
+    client = IoXClient(BASE, PortalAuth("u@x", "p"), session)  # type: ignore[arg-type]
+    with pytest.raises(HTTPError, match="403"):
+        await client._get_text("/api/nodes")
 
 
 @pytest.mark.asyncio

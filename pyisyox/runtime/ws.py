@@ -4,8 +4,8 @@ Opens ``wss://{host}/rest/subscribe`` (or another configured path) using
 the same :class:`pyisyox.auth.Auth` strategy the HTTP client uses, then
 runs a read loop that feeds every frame to an
 :class:`~pyisyox.runtime.events.EventDispatcher`. Reconnects with
-exponential backoff on transport errors; refreshes auth tokens on a
-401-class WebSocket handshake failure.
+exponential backoff on transport errors; refreshes auth tokens when the
+controller rejects them (a 401 handshake, or a close with code 3000 or 3003).
 
 Auth integration: both :class:`LocalAuth` and :class:`PortalAuth`
 return ``{"headers": {"Authorization": ...}}`` from ``request_kwargs``
@@ -52,6 +52,10 @@ _BACKOFF_SCHEDULE: tuple[float, ...] = (1.0, 2.0, 5.0, 10.0, 30.0, 60.0)
 #: monkeypatch them small.
 _SYNC_QUIET_SECONDS: float = 1.0
 _SYNC_MAX_SECONDS: float = 10.0
+
+#: Close codes the eisy sends for a missing (3000) or invalid (3003) token.
+#: It accepts the handshake first, so a bad token never shows up as a 401.
+_CLOSE_TOKEN_REJECTED = frozenset({3000, 3003})
 
 #: Longest silence tolerated on an open socket before it is treated as
 #: dead and reconnected. The eisy heartbeats every ~30 s and each frame
@@ -266,7 +270,6 @@ class WebSocketEventStream:
                 raise
 
         try:
-            self._backoff_idx = 0  # successful connect resets backoff
             # Socket is open, but the controller now replays every
             # node's current status — a burst of ST/DON/DOF frames
             # that are NOT live changes. Hold SYNCING until that burst
@@ -287,6 +290,7 @@ class WebSocketEventStream:
                 if self._stop_requested:
                     break
                 if msg.type == aiohttp.WSMsgType.TEXT:
+                    self._backoff_idx = 0  # a working stream resets backoff
                     self._last_event_at = datetime.now(UTC)
                     self._frame_count += 1
                     if _LOGGER.isEnabledFor(LOG_VERBOSE):
@@ -298,6 +302,7 @@ class WebSocketEventStream:
                     _LOGGER.warning("WS message error: %s", self._ws.exception())
                     break
                 # BINARY/PING/PONG — ignore.
+            close_code = self._ws.close_code
         finally:
             if self._sync_task is not None:
                 self._sync_task.cancel()
@@ -309,6 +314,11 @@ class WebSocketEventStream:
             if current is not None and not current.closed:
                 with _suppress_aiohttp_close():
                     await current.close()
+
+        if close_code in _CLOSE_TOKEN_REJECTED and not await self._client.auth.handle_unauthorized(
+            self._client.session, self._client.base_url
+        ):
+            raise AuthError(f"WS auth could not recover from close code {close_code} on {url}")
 
     async def _promote_when_quiet(self) -> None:
         """Flip ``SYNCING`` → ``CONNECTED`` once the post-connect status

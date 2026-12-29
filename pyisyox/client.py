@@ -89,6 +89,11 @@ _SEND_JSON_METHODS: dict[str, str] = {
 }
 
 
+#: Statuses for a rejected token. ``/rest/*`` answers 401; ``/api/*``
+#: answers 401 without a token but 403 "Invalid access token" with a bad one.
+_TOKEN_REJECTED_STATUSES = frozenset({401, 403})
+
+
 class NodeType(StrEnum):
     """Required ``nodeType`` body field on ``POST /api/nodes/{address}``;
     also the lifecycle-event vocabulary. Legacy XML surface uses numeric
@@ -597,7 +602,7 @@ class IoXClient:
             self._authenticated = True
 
     async def _get_json(self, path: str, *, authenticated: bool = True) -> Any:
-        """GET a JSON endpoint. Applies auth and retries once on 401."""
+        """GET a JSON endpoint. Applies auth and retries once if the token is rejected."""
         text = await self._get_text(path, authenticated=authenticated)
         try:
             payload = _loads_json(text)
@@ -620,9 +625,9 @@ class IoXClient:
                     await self._authenticate_once()
                 kwargs.update(await self.auth.request_kwargs(self.session, self.base_url))
             async with self.session.get(url, **kwargs) as resp:
-                if resp.status == 401 and authenticated and attempt == 0:
+                if resp.status in _TOKEN_REJECTED_STATUSES and authenticated and attempt == 0:
                     if not await self.auth.handle_unauthorized(self.session, self.base_url):
-                        raise AuthError(f"auth could not recover from 401 on {url}")
+                        raise AuthError(f"auth could not recover from {resp.status} on {url}")
                     attempt += 1
                     continue
                 if resp.status >= 400:
@@ -959,9 +964,9 @@ class IoXClient:
         kwargs.update(await self.auth.request_kwargs(self.session, self.base_url))
         method_fn = getattr(self.session, session_attr)
         async with method_fn(url, **kwargs) as resp:
-            if resp.status == 401:
+            if resp.status in _TOKEN_REJECTED_STATUSES:
                 if not await self.auth.handle_unauthorized(self.session, self.base_url):
-                    raise AuthError(f"auth could not recover from 401 on {url}")
+                    raise AuthError(f"auth could not recover from {resp.status} on {url}")
                 kwargs.update(await self.auth.request_kwargs(self.session, self.base_url))
                 async with method_fn(url, **kwargs) as resp_retry:
                     if resp_retry.status >= 400:
