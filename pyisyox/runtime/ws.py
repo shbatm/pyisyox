@@ -30,6 +30,7 @@ import aiohttp
 
 from pyisyox.auth import AuthError
 from pyisyox.constants import EventStreamStatus
+from pyisyox.exceptions import ClientError
 from pyisyox.logging import LOG_VERBOSE
 from pyisyox.paths import SUBSCRIBE_PATH
 
@@ -232,6 +233,10 @@ class WebSocketEventStream:
                     _LOGGER.warning("WS auth failed and could not be recovered; giving up")
                     self._notify(EventStreamStatus.RECONNECT_FAILED)
                     return
+                except (aiohttp.ClientError, ClientError, OSError, TimeoutError) as err:
+                    # Normal while the controller restarts. Listeners hear
+                    # about it through the status changes.
+                    _LOGGER.debug("WS connection failed; will reconnect: %r", err)
                 except Exception:  # pylint: disable=broad-except
                     # asyncio.CancelledError is a BaseException, so this
                     # `except Exception` does not catch it — stop() can
