@@ -152,6 +152,10 @@ SUBSCRIBE_JSON_PATH = "/api/events/subscribe"
 #: system package (IoX, eisy-ui, PG3x, …) with release notes.
 PACKAGES_PATH = "/api/system/packages"
 
+#: ``GET /rest/config`` — used only for ``<app_version>``, the version of the
+#: IoX process that is answering (without the package's ``_NN`` suffix).
+REST_CONFIG_PATH = "/rest/config"
+
 # --- templated paths (call .format(...)) ----------------------------------
 
 #: ``GET /api/variables/{type_id}`` — variable list by type. Use

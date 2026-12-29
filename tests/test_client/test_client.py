@@ -560,6 +560,7 @@ _PACKAGES = {
 @pytest.mark.asyncio
 async def test_get_packages(session: FakeSession) -> None:
     session.set_route("GET", "/api/system/packages", 200, _PACKAGES)
+    session.set_route("GET", "/rest/config", 404)
     client = IoXClient(BASE, LocalAuth("admin", "p"), session)  # type: ignore[arg-type]
     packages = await client.get_packages()
 
@@ -571,6 +572,31 @@ async def test_get_packages(session: FakeSession) -> None:
         "mosquitto": False,
         "gone": False,
     }
+
+
+_REST_CONFIG = "<configuration><app>IoX</app><app_version>{}</app_version></configuration>"
+
+
+@pytest.mark.parametrize(
+    ("body", "running", "is_running"),
+    [
+        (_REST_CONFIG.format("6.1.2"), "6.1.2", True),
+        (_REST_CONFIG.format("6.0.5"), "6.0.5", False),
+        ("<configuration/>", None, True),
+        ("not xml", None, True),
+    ],
+)
+@pytest.mark.asyncio
+async def test_get_packages_reads_the_running_version(
+    session: FakeSession, body: str, running: str | None, is_running: bool
+) -> None:
+    session.set_route("GET", "/api/system/packages", 200, _PACKAGES)
+    session.set_route("GET", "/rest/config", 200, body)
+    client = IoXClient(BASE, LocalAuth("admin", "p"), session)  # type: ignore[arg-type]
+    packages = await client.get_packages()
+    assert packages["isy"].running_version == running
+    assert packages["isy"].is_running is is_running
+    assert packages["mosquitto"].is_running
 
 
 @pytest.mark.parametrize(
