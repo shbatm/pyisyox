@@ -420,6 +420,27 @@ async def test_portal_auth_close_logs_out_and_clears_tokens() -> None:
     assert sess.calls[-1][0].endswith("/api/jwt/logout")
 
 
+@pytest.mark.parametrize("access_ttl", [3600, 10], ids=["logout", "pre-logout refresh"])
+@pytest.mark.asyncio
+async def test_portal_auth_close_gives_up_on_hung_controller(
+    monkeypatch: pytest.MonkeyPatch, access_ttl: float
+) -> None:
+    monkeypatch.setattr("pyisyox.auth._LOGOUT_TIMEOUT", 0.01)
+    auth = PortalAuth("u@x", "p")
+    sess = FakeSession()
+    sess.queue(200, _login_body(time.time() + access_ttl, time.time() + 30 * 86400))
+    await auth.authenticate(sess, "https://eisy")
+
+    async def _hang(_self: _FakeResponse) -> None:
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(_FakeResponse, "__aenter__", _hang)
+    sess.queue(200)
+    async with asyncio.timeout(1):
+        await auth.close(sess, "https://eisy")
+    assert auth.tokens is None
+
+
 @pytest.mark.asyncio
 async def test_portal_auth_close_swallows_logout_errors() -> None:
     """Network errors during logout are non-fatal — we still clear local

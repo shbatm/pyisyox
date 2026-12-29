@@ -43,6 +43,10 @@ from pyisyox.exceptions import ClientError, HTTPError
 _LOGGER = logging.getLogger(__name__)
 
 
+#: Seconds to wait for the best-effort logout, so an unresponsive
+#: controller can't hold up ``Controller.stop()``.
+_LOGOUT_TIMEOUT = 10.0
+
 #: Non-5xx login statuses that mean "try again later", not "bad credentials".
 _TRANSIENT_LOGIN_STATUSES = frozenset({408, 429})
 
@@ -337,7 +341,11 @@ class PortalAuth:
         :class:`PortalAuth` and re-authenticate.
         """
         if self._tokens is not None:
-            await self._logout(session, base_url)
+            try:
+                async with asyncio.timeout(_LOGOUT_TIMEOUT):
+                    await self._logout(session, base_url)
+            except TimeoutError:
+                _LOGGER.debug("logout timed out; token will expire naturally")
         self._tokens = None
 
     async def _logout(self, session: aiohttp.ClientSession, base_url: str) -> None:
