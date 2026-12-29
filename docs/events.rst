@@ -85,6 +85,11 @@ enabled-toggle / revised / removed-from-group), ``False`` for softer
 signals (added-to-scene, parent-changed, pending-op, PG3 property /
 config reports, comm errors).
 
+:attr:`NodeLifecycleEvent.changes_scene` is ``True`` when a device was
+added to or removed from a scene, or a scene link changed. Wait a few
+seconds for more of them, then call
+:meth:`~pyisyox.Controller.refresh_nodes`.
+
 HA Core's intended UX is to register a Repair issue on the first
 lifecycle event with ``requires_reload=True`` and clear it once the
 user-initiated reload completes. PyISYoX does **not** auto-merge

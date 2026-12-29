@@ -343,3 +343,9 @@ def _stub_record(addr: str) -> NodeRecord:
         family_id="1",
         instance_id="1",
     )
+
+
+@pytest.mark.parametrize("action", list(NodeLifecycleAction))
+def test_lifecycle_changes_scene(action: NodeLifecycleAction) -> None:
+    event = NodeLifecycleEvent(action=action, node_address="1", raw_action=action.value, seqnum=1)
+    assert event.changes_scene is (action in ("MV", "RG", "CL", "LU"))
