@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+import base64
+import json
 import logging
+import time
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import Any
@@ -14,7 +17,7 @@ import pytest
 from aiohttp.client_reqrep import RequestInfo
 from yarl import URL
 
-from pyisyox.auth import LocalAuth
+from pyisyox.auth import LocalAuth, PortalAuth
 from pyisyox.client import IoXClient, NodePropertyValue, NodeRecord
 from pyisyox.constants import EventStreamStatus
 from pyisyox.runtime import ws as ws_module
@@ -484,6 +487,90 @@ async def test_ws_reader_401_with_unrecoverable_auth_raises_authoritatively(
 
     assert EventStreamStatus.RECONNECT_FAILED in statuses
     assert len(session.calls) == 1, "no retry once auth recovery declined"
+
+
+class _FakeLoginResponse:
+    def __init__(self, status: int, access_ttl: float) -> None:
+        self.status = status
+        self._access_ttl = access_ttl
+
+    async def __aenter__(self) -> _FakeLoginResponse:
+        return self
+
+    async def __aexit__(self, *_exc: object) -> None:
+        return None
+
+    async def json(self) -> dict[str, Any]:
+        claims = json.dumps({"exp": time.time() + self._access_ttl}).encode()
+        token = f"h.{base64.urlsafe_b64encode(claims).rstrip(b'=').decode()}.s"
+        return {"successful": True, "data": {"accessToken": token, "refreshToken": token}}
+
+
+class FakePortalSession(FakeWSSession):
+    """Adds scripted login / refresh responses to the fake WS session."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.posts: list[str] = []
+        self._post_script: list[_FakeLoginResponse | BaseException] = []
+
+    def queue_post(self, item: int | BaseException, *, access_ttl: float = 3600) -> None:
+        self._post_script.append(
+            item if isinstance(item, BaseException) else _FakeLoginResponse(item, access_ttl)
+        )
+
+    def post(self, url: str, **_kwargs: Any) -> _FakeLoginResponse:
+        self.posts.append(url.rsplit("/", 1)[-1])
+        item = self._post_script.pop(0)
+        if isinstance(item, BaseException):
+            raise item
+        return item
+
+
+async def _run_portal_stream(
+    monkeypatch: pytest.MonkeyPatch, session: FakePortalSession, until: EventStreamStatus
+) -> list[EventStreamStatus]:
+    """Run a PortalAuth stream until ``until`` is reported (or ~2 s pass)."""
+    monkeypatch.setattr(ws_module, "_BACKOFF_SCHEDULE", (0.0,))
+    monkeypatch.setattr(ws_module, "_SYNC_QUIET_SECONDS", 0.02)
+    client = IoXClient(BASE, PortalAuth("u@x", "p"), session)  # type: ignore[arg-type]
+    stream = WebSocketEventStream(client, EventDispatcher({}))
+    statuses: list[EventStreamStatus] = []
+    stream.add_status_listener(statuses.append)
+    stream.start()
+    for _ in range(200):
+        if until in statuses:
+            break
+        await asyncio.sleep(0.01)
+    await stream.stop()
+    return statuses
+
+
+@pytest.mark.asyncio
+async def test_ws_reader_retries_while_login_is_unavailable(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A controller that is still booting answers logins with a 503; the
+    reader must keep trying instead of giving up."""
+    session = FakePortalSession()
+    session.queue_post(503)
+    session.queue_post(503)
+    session.queue_post(200)
+    session.queue_success([], keep_open=True)
+
+    statuses = await _run_portal_stream(monkeypatch, session, EventStreamStatus.CONNECTED)
+
+    assert EventStreamStatus.CONNECTED in statuses
+    assert EventStreamStatus.RECONNECT_FAILED not in statuses
+
+
+@pytest.mark.asyncio
+async def test_ws_reader_gives_up_when_login_is_rejected(monkeypatch: pytest.MonkeyPatch) -> None:
+    session = FakePortalSession()
+    session.queue_post(401)
+
+    statuses = await _run_portal_stream(monkeypatch, session, EventStreamStatus.RECONNECT_FAILED)
+
+    assert EventStreamStatus.RECONNECT_FAILED in statuses
+    assert session.posts == ["login"]
 
 
 @pytest.mark.asyncio

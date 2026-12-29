@@ -7,6 +7,20 @@ XML_ERRORS = (AttributeError, KeyError, ValueError, TypeError, IndexError, Expat
 XML_PARSE_ERROR = "ISY Could not parse response, poorly formatted XML."
 
 
+class ClientError(Exception):
+    """Base error for client-level failures (HTTP non-2xx, parse errors)."""
+
+
+class HTTPError(ClientError):
+    """Non-2xx response after auth retries are exhausted."""
+
+    def __init__(self, status: int, url: str) -> None:
+        """Capture the failing status code and URL."""
+        super().__init__(f"HTTP {status} from {url}")
+        self.status = status
+        self.url = url
+
+
 class ISYInvalidAuthError(Exception):
     """Invalid authorization credentials provided."""
 

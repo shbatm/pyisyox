@@ -38,7 +38,13 @@ from typing import Any, Protocol
 
 import aiohttp
 
+from pyisyox.exceptions import ClientError, HTTPError
+
 _LOGGER = logging.getLogger(__name__)
+
+
+#: Non-5xx login statuses that mean "try again later", not "bad credentials".
+_TRANSIENT_LOGIN_STATUSES = frozenset({408, 429})
 
 
 class AuthError(Exception):
@@ -272,8 +278,10 @@ class PortalAuth:
         and returns without making a network request.
 
         Raises:
-            AuthError: When the login response is not ``successful: true``
-                or lacks tokens.
+            AuthError: When the controller rejects the login, or the
+                response lacks tokens.
+            HTTPError: When the controller can't process the login right
+                now (5xx, 408, 429), e.g. while it boots.
         """
         async with self._lock():
             if self._tokens is not None:
@@ -306,7 +314,8 @@ class PortalAuth:
         callers re-check the cached token (which has just been updated)
         and skip the network round-trip. Returns True if re-auth
         succeeded and the caller should retry the original request;
-        False if both refresh and login failed.
+        False if both refresh and login were rejected. A transient login
+        failure (:class:`HTTPError`, network error) propagates.
         """
         token_at_call = self._tokens.access_token if self._tokens else None
         try:
@@ -418,9 +427,14 @@ class PortalAuth:
         body = {"username": self._email, "password": self._password}
         url = f"{base_url.rstrip('/')}{self.LOGIN_PATH}"
         async with session.post(url, json=body) as resp:
+            if resp.status >= 500 or resp.status in _TRANSIENT_LOGIN_STATUSES:
+                raise HTTPError(resp.status, url)
             if resp.status != 200:
                 raise AuthError(f"login failed: HTTP {resp.status}")
-            data = await resp.json()
+            try:
+                data = await resp.json()
+            except ValueError as exc:
+                raise ClientError(f"invalid JSON from {self.LOGIN_PATH}: {exc}") from exc
         self._tokens = self._tokens_from_response(data, "login")
 
     async def _refresh_locked(self, session: aiohttp.ClientSession, base_url: str) -> None:

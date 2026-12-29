@@ -93,7 +93,9 @@ python3 -m pyisyox https://eisy.local:8443 admin           admin-pw
 4. **401 recovery** — on a 401, the client asks the auth strategy to
    recover (`handle_unauthorized`). PortalAuth tries refresh; if that
    fails, it falls back to a full login. Concurrent 401s collapse onto
-   a single refresh round-trip via an internal lock.
+   a single refresh round-trip via an internal lock. A rejected login is
+   an `AuthError`; a 5xx, 408 or 429 from the login endpoint is an
+   `HTTPError`, because the credentials may still be valid.
 
 5. **Logout** — `Controller.stop()` best-effort posts
    `POST /api/logout` to invalidate the server-side session. Any

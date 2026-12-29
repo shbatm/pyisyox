@@ -18,6 +18,7 @@ import aiohttp
 import pytest
 
 from pyisyox.auth import AuthError, LocalAuth, PortalAuth, TokenPair, _jwt_exp
+from pyisyox.exceptions import ClientError, HTTPError
 
 # --- helpers --------------------------------------------------------------
 
@@ -304,6 +305,68 @@ async def test_portal_auth_login_http_failure() -> None:
     sess.queue(401)
     with pytest.raises(AuthError, match="login failed"):
         await auth.authenticate(sess, "https://eisy")
+
+
+@pytest.mark.parametrize("status", [400, 401, 403])
+@pytest.mark.asyncio
+async def test_portal_auth_login_rejection_is_auth_error(status: int) -> None:
+    auth = PortalAuth("u@x", "p")
+    sess = FakeSession()
+    sess.queue(status)
+    with pytest.raises(AuthError, match=f"HTTP {status}"):
+        await auth.authenticate(sess, "https://eisy")
+
+
+@pytest.mark.parametrize("status", [408, 429, 500, 502, 503])
+@pytest.mark.asyncio
+async def test_portal_auth_transient_login_failure_is_http_error(status: int) -> None:
+    """A controller that can't process the login hasn't rejected the
+    credentials, so consumers must be able to retry."""
+    auth = PortalAuth("u@x", "p")
+    sess = FakeSession()
+    sess.queue(status)
+    with pytest.raises(HTTPError) as exc:
+        await auth.authenticate(sess, "https://eisy")
+    assert exc.value.status == status
+
+
+@pytest.mark.asyncio
+async def test_portal_auth_login_invalid_json_is_client_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def _bad_json(_self: _FakeResponse) -> dict[str, Any]:
+        raise json.JSONDecodeError("bad", "", 0)
+
+    monkeypatch.setattr(_FakeResponse, "json", _bad_json)
+    sess = FakeSession()
+    sess.queue(200)
+    with pytest.raises(ClientError, match="invalid JSON"):
+        await PortalAuth("u@x", "p").authenticate(sess, "https://eisy")
+
+
+@pytest.mark.asyncio
+async def test_portal_auth_refresh_5xx_falls_back_to_login() -> None:
+    """The firmware answers a dead session with 404 or 500, so any failed
+    refresh is followed by a login."""
+    auth = PortalAuth("u@x", "p")
+    sess = FakeSession()
+    sess.queue(200, _login_body(time.time() + 3600, time.time() + 30 * 86400))
+    sess.queue(500)  # refresh
+    sess.queue(200, _login_body(time.time() + 7200, time.time() + 30 * 86400))
+    await auth.authenticate(sess, "https://eisy")
+
+    assert await auth.handle_unauthorized(sess, "https://eisy") is True
+
+
+@pytest.mark.asyncio
+async def test_portal_auth_handle_unauthorized_propagates_transient_login_failure() -> None:
+    auth = PortalAuth("u@x", "p")
+    sess = FakeSession()
+    sess.queue(200, _login_body(time.time() + 3600, time.time() + 30 * 86400))
+    sess.queue(401)  # refresh rejected
+    sess.queue(503)  # login unavailable
+    await auth.authenticate(sess, "https://eisy")
+
+    with pytest.raises(HTTPError):
+        await auth.handle_unauthorized(sess, "https://eisy")
 
 
 @pytest.mark.asyncio
