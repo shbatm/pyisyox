@@ -16,13 +16,10 @@ Installation
 PyISYoX needs **Python 3.11+** and connects to an eisy or Polisy
 controller running IoX 6.0.0+.
 
-Pick an auth mode
------------------
+Sign in
+-------
 
-The controller exposes two HTTP endpoints with different auth shapes
-and different feature sets. Pick once at construction time:
-
-**Portal mode (recommended)** — port ``:443`` with the
+Use port ``:443`` with the
 ``my.universal-devices.com`` portal email and password. PyISYoX trades
 those credentials for a short-lived JWT (``POST /api/login``) and
 refreshes it automatically. The eisy validates the portal credentials
@@ -35,17 +32,9 @@ steady-state operation. Unlocks the modern ``/api/*`` JSON endpoints
     from pyisyox import PortalAuth
     auth = PortalAuth("me@example.com", "portal-password")
 
-**Local mode** — port ``:8443`` with the local admin username and
-password. HTTP basic on every request; no login round-trip. No portal
-account required, but feature-degraded: no ``/api/triggers`` AST,
-no ``/api/variables`` names; must fall back to the legacy
-``/rest/nodes`` XML for structure. Recommended only if the user
-refuses to use a portal account.
-
-.. code-block:: python
-
-    from pyisyox import LocalAuth
-    auth = LocalAuth("admin", "admin-password")
+Logging in with a local admin account isn't supported: ``connect()``
+needs the ``/api/*`` endpoints, which only accept a portal login.
+:class:`pyisyox.LocalAuth` is still exported but can't connect.
 
 Connect
 -------
@@ -58,11 +47,11 @@ cheap and synchronous; network round-trips happen in :meth:`~pyisyox.Controller.
     from pyisyox import Controller, PortalAuth
 
     controller = Controller(
-        "https://eisy.local:443",          # :443 for portal, :8443 for local
+        "https://eisy.local:443",
         PortalAuth("me@example.com", "pw"),
     )
-    await controller.connect()             # auth + 7 parallel HTTP calls + WS upgrade
     try:
+        await controller.connect()         # auth + parallel HTTP load + WS upgrade
         ...                                # use controller.nodes, .programs, etc.
     finally:
         await controller.stop()            # symmetric: cancels WS, closes session
@@ -70,7 +59,7 @@ cheap and synchronous; network round-trips happen in :meth:`~pyisyox.Controller.
 ``connect()`` does three things in order:
 
 1. ``GET /api/config`` to retrieve uuid / version / portal host.
-2. Authenticate (login + cache JWT, or no-op for LocalAuth).
+2. Authenticate (login + cache JWT).
 3. Run a parallel fan-out across ``/rest/profiles``, ``/api/nodes``,
    ``/rest/status``, ``/api/programs``, ``/api/triggers``,
    ``/api/variables/1``, ``/api/variables/2`` and merge the status
@@ -284,11 +273,8 @@ The package ships a small CLI for connectivity checks:
 .. code-block:: shell
 
     python3 -m pyisyox https://eisy.local:443 me@example.com portal-password
-    python3 -m pyisyox https://eisy.local:8443 admin admin-password --no-events
 
-The URL determines the auth mode — port ``:443`` triggers PortalAuth,
-``:8443`` triggers LocalAuth (the choice is also keyed on whether the
-username looks like an email). Pass ``--no-events`` to skip the
+Pass ``--no-events`` to skip the
 WebSocket reader; useful when you only want a one-shot inventory.
 
 Cleanly shutting down
@@ -298,8 +284,7 @@ Cleanly shutting down
 
 1. Cancels the WebSocket reader and closes the underlying connection.
 2. Best-effort posts ``/api/logout`` to invalidate the portal session
-   (so the long-lived refresh token can't be reused — LocalAuth no-ops
-   here).
+   (so the long-lived refresh token can't be reused).
 3. Closes the aiohttp session if the controller owns it (when
    ``session=None`` was passed to the constructor; consumers that
    inject their own session are responsible for closing it).

@@ -60,10 +60,7 @@ pre-commit install
 ### Connecting to a real controller from the shell
 
 ```bash
-# Portal (JWT) auth is selected when the username looks like an email:
 python3 -m pyisyox https://eisy.local:443 me@example.com 'password'
-# Local (HTTP basic) auth otherwise — being retired by UDI, avoid:
-python3 -m pyisyox https://eisy.local:8443 admin 'password' -q
 # -q/--no-events skips the WebSocket stream; -d/--debug logs parsed event
 # frames; -v/--verbose adds raw WS frames + /api/* payloads; --dump PATH
 # writes Controller.to_dict() JSON.
@@ -139,10 +136,10 @@ connect sequence, endpoint list, retry logic, and event routing.
 - `PortalAuth(email, password)` — JWT bearer; the **recommended
   default**. Logs in against the UD portal, refreshes the access token
   as needed, posts `/api/jwt/logout` on close.
-- `LocalAuth(username, password)` — HTTP basic against `:8443/rest/*`;
-  a feature-degraded fallback. No logout. **UDI is retiring local
-  `/rest` login** — keep it working while it ships, but don't build new
-  features on it (hacs-udi-iox already dropped it).
+- `LocalAuth(username, password)` — HTTP basic against `:8443/rest/*`.
+  **Can't connect:** `connect()` needs `/api/*`, which only accepts a
+  portal login. Still exported; UDI is moving to portal login only, so
+  don't build on it.
 - `Auth` — the shared base / protocol.
 - `AuthError` on failure.
 

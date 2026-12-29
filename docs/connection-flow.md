@@ -46,27 +46,26 @@ synthetic frames directly via `Controller.feed_event_frame`.
 
 The eisy exposes two listeners with different feature sets:
 
-| Mode           | Port    | Credentials             | Wire auth                 | Surface                                          |
-| -------------- | ------- | ----------------------- | ------------------------- | ------------------------------------------------ |
-| **PortalAuth** | `:443`  | Portal email + password | JWT bearer (auto-refresh) | `/api/*` (JSON) + `/rest/*`                      |
-| **LocalAuth**  | `:8443` | Local admin user + pass | HTTP basic                | `/rest/*` only, plus a feature-degraded `/api/*` |
+| Mode           | Port    | Credentials             | Wire auth                 | Surface                                   |
+| -------------- | ------- | ----------------------- | ------------------------- | ----------------------------------------- |
+| **PortalAuth** | `:443`  | Portal email + password | JWT bearer (auto-refresh) | `/api/*` (JSON) + `/rest/*`               |
+| **LocalAuth**  | `:8443` | Local admin user + pass | HTTP basic                | `/rest/*` only; `connect()` does not work |
 
-**PortalAuth is the recommended default.** It unlocks the modern JSON
+**Use PortalAuth.** It unlocks the modern JSON
 `/api/triggers` AST and `/api/variables` (with names + timestamps), and
 the eisy validates the credentials and signs the JWT locally — no
 my.isy.io round-trip during steady-state operation. Verified
 offline-safe on 2026-05-07.
 
-**LocalAuth exists for users who refuse to use a portal account.** It
-has no login round-trip (basic on every request) but cannot read the
-modern JSON endpoints; PyISYoX falls back to legacy XML where needed.
+**LocalAuth can't connect.** `connect()` loads from `/api/*`, which only
+accepts a portal login, and Universal Devices is moving to portal login
+only. The class is still exported, but a `/rest/*`-only load was never
+implemented and isn't planned.
 
-The smoke-test CLI picks the mode based on the username (anything
-with `@` is treated as a portal email):
+To check a connection from the shell:
 
 ```bash
-python3 -m pyisyox https://eisy.local:443  me@example.com portal-pw
-python3 -m pyisyox https://eisy.local:8443 admin           admin-pw
+python3 -m pyisyox https://eisy.local:443 me@example.com portal-pw
 ```
 
 ### PortalAuth lifecycle

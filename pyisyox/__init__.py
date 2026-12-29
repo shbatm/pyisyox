@@ -4,9 +4,7 @@ The public surface is intentionally small. Most consumers want:
 
 * :class:`pyisyox.Controller` — the top-level handle (connect, query
   nodes, subscribe to events).
-* :class:`pyisyox.PortalAuth` / :class:`pyisyox.LocalAuth` — auth
-  strategies. Portal mode (JWT) is the recommended default; Local
-  mode (HTTP basic) exists as a feature-degraded fallback.
+* :class:`pyisyox.PortalAuth` — portal login (JWT bearer).
 * :class:`pyisyox.Node` — runtime device handle with
   editor-validated :meth:`Node.send_command`.
 
@@ -16,8 +14,8 @@ Example::
 
     async def main():
         controller = Controller("https://eisy.local:443", PortalAuth("me@x.com", "pw"))
-        await controller.connect()
         try:
+            await controller.connect()
             await controller.nodes["3D 7D 87 1"].send_command("DON", 75)
         finally:
             await controller.stop()

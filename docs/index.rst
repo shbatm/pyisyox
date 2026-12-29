@@ -12,9 +12,7 @@ running **IoX 6.0.0+**. It is a JSON-first rewrite of the original
   it, ``await controller.connect()``, drive nodes through
   ``controller.nodes[address].send_command(...)``, subscribe to
   WebSocket events, then ``await controller.stop()``.
-* :class:`pyisyox.PortalAuth` / :class:`pyisyox.LocalAuth` — auth
-  strategies. PortalAuth (JWT bearer) is the recommended default;
-  LocalAuth (HTTP basic) exists as a feature-degraded fallback.
+* :class:`pyisyox.PortalAuth` — portal login (JWT bearer).
 * :class:`pyisyox.Node`, :class:`pyisyox.Group`,
   :class:`pyisyox.Program`, :class:`pyisyox.Variable`,
   :class:`pyisyox.NetworkResource` — runtime wrappers over the

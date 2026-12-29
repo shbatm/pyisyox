@@ -4,10 +4,8 @@ Two modes share a single :class:`Auth` protocol so the HTTP client can be
 auth-agnostic:
 
 * :class:`LocalAuth` — HTTP basic against ``:8443/rest/*`` with the local
-  admin account. Offline by construction. Feature-degraded: no
-  ``/api/triggers`` AST, no ``/api/variables`` names; must use the legacy
-  XML ``/rest/nodes`` for structure. Recommended only when the user
-  refuses to use a portal account.
+  admin account. Can't be used with ``Controller.connect()``, which needs
+  the portal-only ``/api/*`` endpoints.
 * :class:`PortalAuth` — JWT bearer obtained from ``POST :443/api/login``.
   Auto-refreshes via ``POST :443/api/jwt/refresh``. Verified offline-safe
   on 2026-05-07: the eisy validates portal credentials and signs the JWT
@@ -181,6 +179,9 @@ class Auth(Protocol):
 
 class LocalAuth:
     """HTTP basic auth against ``:8443/rest/*`` with the local admin account.
+
+    Not usable with :meth:`pyisyox.Controller.connect`, which needs the
+    portal-only ``/api/*`` endpoints. Use :class:`PortalAuth`.
 
     No login round-trip is needed — credentials are passed on every request.
     A 401 on this path means the credentials are wrong, so re-auth cannot
