@@ -14,7 +14,7 @@ Connect to your controller, read and control everything it manages — Insteon, 
 
 ## Highlights
 
-- JSON-first connection flow against `/api/*` endpoints with a one-shot `/rest/status` overlay merge — ≤ 8 HTTP + 1 WS regardless of node-server count.
+- JSON-first connection flow against `/api/*` endpoints with a one-shot `/rest/status` overlay merge — one login, a small parallel batch of HTTP requests and one WebSocket, regardless of node-server count.
 - Two auth strategies behind a single `Auth` protocol:
   - **`PortalAuth`** — JWT bearer from `POST /api/login` with proactive refresh + best-effort logout. Recommended default; works fully offline (eisy validates locally).
   - **`LocalAuth`** — HTTP basic against `:8443/rest/*`. Feature-degraded fallback (no `/api/triggers` AST, no `/api/variables` names). **Deprecated:** Universal Devices is retiring local `/rest` login; use `PortalAuth` for new code.
@@ -42,8 +42,9 @@ async def main():
         "https://eisy.local:443",
         PortalAuth("you@example.com", "portal-password"),
     )
-    await controller.connect()
     try:
+        await controller.connect()
+
         # Read state
         node = controller.nodes["3D 7D 87 1"]
         print(node.name, "=", node.properties["ST"].formatted)
@@ -84,6 +85,16 @@ python3 -m pyisyox https://eisy.local:443 you@example.com pw --no-events --dump 
 
 The snapshot is produced by `Controller.to_dict()`; every runtime class (`Node`, `Group`, `Folder`, `Program`, `Variable`, `NetworkResource`, `Profile`) also exposes a `.to_dict()` so embedding consumers can serialise individual objects.
 
+### Handling connection errors
+
+`connect()` raises:
+
+- `pyisyox.AuthError` — the controller rejected the credentials. Ask for new ones.
+- `pyisyox.ClientError` (including `HTTPError`) — the controller answered with an error, for example while it boots. Try again later.
+- `aiohttp.ClientError` — the controller couldn't be reached. Try again later.
+
+Call `controller.stop()` even if `connect()` fails, so the session is closed. After connecting, the event stream reconnects by itself. If the controller later rejects the login, status listeners get `EventStreamStatus.RECONNECT_FAILED` and the stream stops.
+
 ## Public surface
 
 ```text
@@ -96,7 +107,8 @@ pyisyox.NodeLifecycleEvent / NodeLifecycleAction
                                             — typed _3 ND/NR/RG channel
 pyisyox.classify(nodedef)                  — HA platform routing classifier
 pyisyox.Profile / ProfileMergeResult       — schema + merge for dynamic reload
-pyisyox.Editor / NodeDef / Command          — schema dataclasses
+pyisyox.AuthError / ClientError / HTTPError — connection and request errors
+pyisyox.schema.Editor / NodeDef / Command  — schema dataclasses
 pyisyox.IoXClient                          — lower-level HTTP client (rare; Controller handles this)
 ```
 
@@ -146,8 +158,8 @@ result = classify(nodedef, find_editor=lambda eid: controller.profile.find_edito
 
 - **Schema** (`pyisyox.schema`) — vendored from UDI's nucore-ai source. NodeDef / Editor / Command / LinkDef / UOM dataclasses + `Profile.load_from_json` + the `(nodedef_id, family_id, instance_id)` lookup. Editors carry a bidirectional codec used both for decoding property values and validating outbound command parameters.
 - **Auth** (`pyisyox.auth`) — `Auth` protocol + concrete `PortalAuth` (JWT bearer with proactive refresh + best-effort logout) and `LocalAuth` (HTTP basic). Lock-protected token state for safe concurrent use.
-- **Client** (`pyisyox.client`) — JSON-first HTTP client, parallel initial-load orchestrator, narrow XML decoders for the three remaining XML surfaces (`/rest/status`, `/rest/nodes/{addr}/cmd/...` responses, `/rest/subscribe` event frames).
-- **Runtime** (`pyisyox.runtime`) — Node / Group / Folder wrappers, EventDispatcher, WebSocketEventStream with auto-reconnect.
+- **Client** (`pyisyox.client`) — JSON-first HTTP client, parallel initial-load orchestrator, narrow XML decoders for the endpoints that are still XML-only (such as `/rest/status`, network resources and Z-Wave nodedefs).
+- **Runtime** (`pyisyox.runtime`) — Node / Group / Folder wrappers, EventDispatcher, WebSocketEventStream with auto-reconnect and login recovery.
 - **Classifier** (`pyisyox.classifier`) — three-axis HA platform classifier as a fallback for unknown nodedefs (controllable + triggers + buttons + readings).
 - **Controller** (`pyisyox.controller`) — top-level glue. Owns the lifecycle (connect / refresh / stop), exposes nodes/groups/folders/programs/triggers/variables, surfaces event + status + lifecycle subscriptions.
 

@@ -16,8 +16,8 @@ Example::
 
     async def main():
         controller = Controller("https://eisy.local:443", PortalAuth("me@x.com", "pw"))
-        await controller.connect()
         try:
+            await controller.connect()
             await controller.nodes["3D 7D 87 1"].send_command("DON", 75)
         finally:
             await controller.stop()

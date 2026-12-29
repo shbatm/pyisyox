@@ -61,8 +61,8 @@ cheap and synchronous; network round-trips happen in :meth:`~pyisyox.Controller.
         "https://eisy.local:443",          # :443 for portal, :8443 for local
         PortalAuth("me@example.com", "pw"),
     )
-    await controller.connect()             # auth + 7 parallel HTTP calls + WS upgrade
     try:
+        await controller.connect()         # auth + parallel HTTP load + WS upgrade
         ...                                # use controller.nodes, .programs, etc.
     finally:
         await controller.stop()            # symmetric: cancels WS, closes session
