@@ -101,10 +101,20 @@ verbatim in :attr:`NodeLifecycleEvent.node_xml`; consumers can pass
 that to :func:`pyisyox.runtime.events.parse_lifecycle_node_xml` to
 get a structured shape.
 
+Program changes
+---------------
+
+:meth:`~pyisyox.Controller.add_programs_changed_listener` fires when
+programs were added, edited or deleted. Wait a few seconds for more
+changes, then call :meth:`~pyisyox.Controller.refresh_programs`.
+
+``Program.loaded`` is ``False`` for a program that the controller couldn't
+load, for example because it uses a deleted device.
+
 Subscribing
 -----------
 
-Three listener channels are exposed on :class:`pyisyox.Controller`,
+These listener channels are exposed on :class:`pyisyox.Controller`,
 each returning an unsubscribe function:
 
 .. code-block:: python

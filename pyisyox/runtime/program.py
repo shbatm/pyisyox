@@ -179,6 +179,13 @@ class _ProgramBase:
         eisy-side aggregation across children."""
         return self._record.status
 
+    @property
+    def loaded(self) -> bool:
+        """``False`` if the controller couldn't load the program, for
+        example because it uses a device that was deleted. ``status`` has
+        no meaning then."""
+        return self._record.loaded
+
     async def run(self) -> None:
         """Run the program (or every program under a folder).
 

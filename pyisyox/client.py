@@ -361,6 +361,9 @@ class ProgramRecord:
     last_run_time: str | None = None
     last_finish_time: str | None = None
     next_scheduled_run_time: str | None = None
+    #: ``False`` if the controller couldn't load the program, for example
+    #: because it uses a device that was deleted. ``status`` means nothing then.
+    loaded: bool = True
 
 
 @dataclass(slots=True)
@@ -1922,6 +1925,7 @@ def parse_api_programs(raw: list[dict[str, Any]]) -> dict[str, ProgramRecord]:
             last_run_time=_str_or_none(entry.get("lastRunTime")),
             last_finish_time=_str_or_none(entry.get("lastFinishTime")),
             next_scheduled_run_time=_str_or_none(entry.get("nextScheduledRunTime")),
+            loaded=str(status_raw).lower() != "notloaded",
         )
     return records
 

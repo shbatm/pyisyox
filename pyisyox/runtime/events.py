@@ -183,7 +183,8 @@ class TriggerAction(StrEnum):
     #: "Get status" — the controller is telling subscribers to re-poll
     #: everything (e.g. after a config change). No payload.
     GET_STATUS = "1"
-    #: A key changed. ``node`` carries the key.
+    #: The program key: a new value means that programs were added, edited
+    #: or deleted. ``<eventInfo>`` is the key, ``node`` is empty.
     KEY_CHANGED = "2"
     #: An info string. ``node`` carries the key; ``<eventInfo>`` is the text.
     INFO_STRING = "3"
@@ -1190,6 +1191,8 @@ class ProgramStatusEvent:
 
 ProgramStatusListener = Callable[[ProgramStatusEvent], None]
 
+ProgramsChangedListener = Callable[[], None]
+
 
 @dataclass(slots=True, frozen=True)
 class VariableTableChangeEvent:
@@ -1280,8 +1283,10 @@ class EventDispatcher:
         "_lifecycle_listeners",
         "_listeners",
         "_nodes",
+        "_program_key",
         "_program_status_listeners",
         "_programs",
+        "_programs_changed_listeners",
         "_variable_table_change_listeners",
         "_variables",
     )
@@ -1316,6 +1321,9 @@ class EventDispatcher:
         self._listeners: list[EventListener] = []
         self._lifecycle_listeners: list[NodeLifecycleListener] = []
         self._program_status_listeners: list[ProgramStatusListener] = []
+        #: Identifies the controller's current set of programs.
+        self._program_key: str | None = None
+        self._programs_changed_listeners: list[ProgramsChangedListener] = []
         self._variable_table_change_listeners: list[VariableTableChangeListener] = []
 
     def update_groups(self, groups: dict[str, GroupRecord]) -> None:
@@ -1368,6 +1376,22 @@ class EventDispatcher:
         def _unsubscribe() -> None:
             try:
                 self._program_status_listeners.remove(callback)
+            except ValueError:
+                pass
+
+        return _unsubscribe
+
+    def add_programs_changed_listener(self, callback: ProgramsChangedListener) -> Callable[[], None]:
+        """Register ``callback`` to fire when programs were added, edited or deleted.
+
+        Returns:
+            An unsubscribe function.
+        """
+        self._programs_changed_listeners.append(callback)
+
+        def _unsubscribe() -> None:
+            try:
+                self._programs_changed_listeners.remove(callback)
             except ValueError:
                 pass
 
@@ -1462,6 +1486,8 @@ class EventDispatcher:
             and event.action == TriggerAction.VARIABLE_TABLE_CHANGED
         ):
             self._apply_variable_table_change(event)
+        elif event.control == SystemEventControl.TRIGGER and event.action == TriggerAction.KEY_CHANGED:
+            self._apply_program_key(event)
         elif _LOGGER.isEnabledFor(logging.DEBUG):
             _log_system_event(event)
         for listener in tuple(self._listeners):
@@ -1724,6 +1750,26 @@ class EventDispatcher:
             except Exception:  # pylint: disable=broad-except
                 _LOGGER.exception("Variable table change listener raised")
 
+    def _apply_program_key(self, event: Event) -> None:
+        """Tell listeners when the program key has a new value.
+
+        The controller also sends the key on every connect, and sometimes
+        repeats it unchanged. It makes a new one when it restarts.
+        """
+        key = event.event_info.strip()
+        if not key or key == self._program_key:
+            return
+        first = self._program_key is None
+        self._program_key = key
+        if first:
+            return
+        _LOGGER.debug("Programs changed on the controller")
+        for listener in tuple(self._programs_changed_listeners):
+            try:
+                listener()
+            except Exception:  # pylint: disable=broad-except
+                _LOGGER.exception("programs-changed listener raised")
+
     def _apply_program_status(self, event: Event) -> None:  # pylint: disable=too-many-locals
         """Decode a program-status frame and update the matching record.
 
@@ -1848,6 +1894,8 @@ class EventDispatcher:
             new_status = record.status
 
         record.status = new_status
+        if eval_state is not None:
+            record.loaded = eval_state is not ProgramEvalState.NOT_LOADED
         if new_enabled is not None:
             record.enabled = new_enabled
         if new_run_at_startup is not None:

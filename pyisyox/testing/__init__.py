@@ -247,6 +247,7 @@ def make_program_record(
     last_run_time: str | None = None,
     last_finish_time: str | None = None,
     next_scheduled_run_time: str | None = None,
+    loaded: bool = True,
 ) -> ProgramRecord:
     """Build a :class:`ProgramRecord` for tests.
 
@@ -269,6 +270,7 @@ def make_program_record(
         last_run_time=last_run_time,
         last_finish_time=last_finish_time,
         next_scheduled_run_time=next_scheduled_run_time,
+        loaded=loaded,
     )
 
 
