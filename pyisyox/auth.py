@@ -414,13 +414,18 @@ class PortalAuth:
             if self._tokens is not None:
                 try:
                     await self._refresh_locked(session, base_url)
-                except AuthError:
-                    # Refresh failed — fall through to a full login.
-                    self._tokens = None
+                except AuthError as exc:
+                    _LOGGER.debug("%s; logging in again", exc)
                 else:
                     refreshed = True
             if not refreshed:
-                await self._login_locked(session, base_url)
+                # Keep the old tokens on a transient login failure so the
+                # next attempt comes back here instead of finding none.
+                try:
+                    await self._login_locked(session, base_url)
+                except AuthError:
+                    self._tokens = None
+                    raise
 
     async def _login_locked(self, session: aiohttp.ClientSession, base_url: str) -> None:
         """``POST /api/login`` — caller must hold ``_auth_lock``."""

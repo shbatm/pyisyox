@@ -370,6 +370,39 @@ async def test_portal_auth_handle_unauthorized_propagates_transient_login_failur
 
 
 @pytest.mark.asyncio
+async def test_portal_auth_recovers_after_transient_relogin_failure() -> None:
+    """Refresh rejected, then the login fails for a moment: the next
+    request must log in again instead of failing for lack of tokens."""
+    auth = PortalAuth("u@x", "p")
+    sess = FakeSession()
+    sess.queue(200, _login_body(time.time() + 30, time.time() + 30 * 86400))
+    await auth.authenticate(sess, "https://eisy")
+
+    sess.queue(401)  # refresh rejected
+    sess.queue(503)  # login unavailable
+    with pytest.raises(HTTPError):
+        await auth.request_kwargs(sess, "https://eisy")
+
+    sess.queue(401)  # refresh still rejected
+    sess.queue(200, _login_body(time.time() + 3600, time.time() + 30 * 86400))
+    kwargs = await auth.request_kwargs(sess, "https://eisy")
+    assert kwargs["headers"]["Authorization"].startswith("Bearer ")
+
+
+@pytest.mark.asyncio
+async def test_portal_auth_rejected_relogin_clears_tokens() -> None:
+    auth = PortalAuth("u@x", "p")
+    sess = FakeSession()
+    sess.queue(200, _login_body(time.time() + 3600, time.time() + 30 * 86400))
+    sess.queue(401)  # refresh rejected
+    sess.queue(401)  # login rejected
+    await auth.authenticate(sess, "https://eisy")
+
+    assert await auth.handle_unauthorized(sess, "https://eisy") is False
+    assert auth.tokens is None
+
+
+@pytest.mark.asyncio
 async def test_portal_auth_close_logs_out_and_clears_tokens() -> None:
     auth = PortalAuth("u@x", "p")
     sess = FakeSession()
