@@ -263,14 +263,18 @@ if ws is not None:
 
 ## Refresh and dynamic profile reload
 
-Two methods on `Controller` let consumers absorb controller-side
+These methods on `Controller` let consumers absorb controller-side
 changes without re-authenticating:
 
 - **`refresh()`** — re-runs Phase 3 (the parallel load fan-out) and
-  merges the fresh data into the live `LoadResult`. The dispatcher's
-  binding to `LoadResult.nodes` survives because the dict is mutated
-  in place. Call this after a `NodeLifecycleEvent.requires_reload`
-  signal.
+  merges the fresh data into the live `LoadResult`. Records are updated
+  in place, so a `Node` (or group, program, variable, ...) you already
+  hold keeps getting live updates. Returns a `RefreshResult` with what
+  was added, changed and removed. Call this after a
+  `NodeLifecycleEvent.requires_reload` signal.
+
+- **`refresh_nodes()`** and **`refresh_programs()`** — the same for only
+  the nodes, scenes and folders, or only the programs.
 
 - **`refresh_profile()`** — re-fetches just `/rest/profiles` and
   merges the result into the live `Profile`. Designed for PG3 dynamic

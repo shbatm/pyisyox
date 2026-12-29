@@ -14,6 +14,7 @@ import pytest
 
 from pyisyox.auth import AuthError, LocalAuth, PortalAuth
 from pyisyox.client import ClientError, ControllerConfig, HTTPError, IoXClient
+from pyisyox.schema.profile import Profile
 from tests.test_client.conftest import FakeSession
 
 BASE = "https://eisy.local"
@@ -652,3 +653,47 @@ async def test_system_command_refused(session: FakeSession, method: str) -> None
     client = IoXClient(BASE, LocalAuth("admin", "p"), session)  # type: ignore[arg-type]
     with pytest.raises(ClientError, match="Upgrade in progress"):
         await getattr(client, method)()
+
+
+_TREE_ROUTES = {
+    "/api/nodes": {
+        "data": {
+            "nodes": {
+                "node": [
+                    {"address": "11 22 33 1", "name": "Lamp", "nodeDefId": "DimmerLampSwitch"},
+                ],
+            }
+        }
+    },
+    "/rest/status": '<nodes><node id="11 22 33 1"><property id="ST" value="255" uom="100"/></node></nodes>',
+    "/api/programs": {"successful": True, "data": [{"id": "0001", "name": "P", "status": "true"}]},
+    "/api/triggers": {"successful": True, "data": [{"id": 1}]},
+}
+
+
+@pytest.mark.parametrize("links_available", [True, False])
+@pytest.mark.asyncio
+async def test_get_node_tree(session: FakeSession, links_available: bool) -> None:
+    for path, body in _TREE_ROUTES.items():
+        session.set_route("GET", path, 200, body)
+    links = {"successful": True, "data": {"groups": []}}
+    for path in ("/api/groups/links", "/api/groups"):
+        session.set_route("GET", path, 200 if links_available else 404, links)
+    client = IoXClient(BASE, LocalAuth("admin", "p"), session)  # type: ignore[arg-type]
+
+    tree = await client.get_node_tree(Profile.load_from_json({"families": []}))
+
+    assert tree.nodes["11 22 33 1"].properties["ST"].value == "255"
+    assert tree.group_links_available is links_available
+
+
+@pytest.mark.asyncio
+async def test_get_programs(session: FakeSession) -> None:
+    for path, body in _TREE_ROUTES.items():
+        session.set_route("GET", path, 200, body)
+    client = IoXClient(BASE, LocalAuth("admin", "p"), session)  # type: ignore[arg-type]
+
+    programs, triggers = await client.get_programs()
+
+    assert programs["0001"].status is True
+    assert triggers == [{"id": 1}]

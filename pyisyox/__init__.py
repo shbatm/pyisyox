@@ -66,6 +66,7 @@ from pyisyox.exceptions import (
 )
 from pyisyox.helpers.session import TLSVersionError, build_sslcontext
 from pyisyox.logging import LOG_VERBOSE
+from pyisyox.refresh import RefreshResult, RegistryChanges
 from pyisyox.runtime import (
     DEVICE_WRITE_PROGRESS_EVENT_INFO_TAGS,
     NODE_LIFECYCLE_EVENT_INFO_TAGS,
@@ -170,6 +171,8 @@ __all__ = [
     "ProgressAction",
     "Reading",
     "ReadingPlatform",
+    "RefreshResult",
+    "RegistryChanges",
     "SecuritySystemAction",
     "StatusListener",
     "SystemConfigAction",
