@@ -117,7 +117,8 @@ least "glue":
   `create_variable`, `rename_node` / `rename_group` / `rename_folder`.
 - **Event subscription:** `add_event_listener`,
   `add_status_listener`, `add_node_lifecycle_listener`,
-  `add_program_status_listener`, `add_variable_table_change_listener` —
+  `add_program_status_listener`, `add_programs_changed_listener`,
+  `add_variable_table_change_listener` —
   each returns an unsubscribe callable.
 - **Refresh:** `refresh()` re-runs the full load and updates records in
   place (`refresh.py`), `refresh_nodes()` / `refresh_programs()` only

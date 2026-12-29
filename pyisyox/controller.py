@@ -62,6 +62,7 @@ if TYPE_CHECKING:
         Event,
         EventListener,
         NodeLifecycleListener,
+        ProgramsChangedListener,
         ProgramStatusListener,
         VariableTableChangeEvent,
         VariableTableChangeListener,
@@ -608,6 +609,26 @@ class Controller:
                 "add_program_status_listener requires connect() to have completed"
             )
         return self._dispatcher.add_program_status_listener(callback)
+
+    def add_programs_changed_listener(self, callback: ProgramsChangedListener) -> Callable[[], None]:
+        """Subscribe to changes in the controller's set of programs.
+
+        Fires when programs were added, edited or deleted, and after the
+        controller restarted. It doesn't say which ones: call
+        :meth:`refresh_programs` and look at the result. Saving several
+        programs fires it several times, so wait a few seconds first.
+
+        Returns:
+            An unsubscribe function.
+
+        Raises:
+            ControllerNotConnectedError: When called before :meth:`connect`.
+        """
+        if self._dispatcher is None:
+            raise ControllerNotConnectedError(
+                "add_programs_changed_listener requires connect() to have completed"
+            )
+        return self._dispatcher.add_programs_changed_listener(callback)
 
     def add_variable_table_change_listener(self, callback: VariableTableChangeListener) -> Callable[[], None]:
         """Subscribe to ``_1``/``9`` ``VARIABLE_TABLE_CHANGED`` frames.
