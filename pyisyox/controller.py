@@ -678,6 +678,37 @@ class Controller:
             loaded.packages = fresh.packages
         return diff
 
+    async def upgrade_system(self) -> None:
+        """Install every available package update (IoX, eisy-ui, …).
+
+        Returns once the controller accepted the request. The upgrade itself
+        takes minutes and is reported by ``SystemEventControl.SYSTEM_UPGRADE``
+        events with a :class:`~pyisyox.SystemUpgradeAction`. It may need a
+        :meth:`reboot` to finish.
+
+        Raises:
+            ClientError: The controller refused the request.
+        """
+        await self._client_or_raise().upgrade_system()
+
+    async def reboot(self) -> None:
+        """Reboot the controller.
+
+        Returns once the controller accepted the request. The connection
+        drops right after, and the event stream reconnects by itself when the
+        controller is back.
+
+        Raises:
+            ClientError: The controller refused the request.
+        """
+        await self._client_or_raise().reboot()
+
+    def _client_or_raise(self) -> IoXClient:
+        """Return the HTTP client of a connected controller."""
+        if self._client is None:
+            raise ControllerNotConnectedError("controller has no client")
+        return self._client
+
     async def refresh_packages(self) -> dict[str, PackageRecord]:
         """Re-fetch the system packages, e.g. after an upgrade event or a
         reconnect.

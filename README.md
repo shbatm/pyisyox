@@ -4,13 +4,13 @@ A modern async Python library for [Universal Devices](https://www.universal-devi
 
 Connect to your controller, read and control everything it manages — Insteon, Z-Wave, Zigbee/Matter, scenes, programs, and variables — and stay in sync over a live WebSocket stream.
 
-> **Stable.** 6.0.x is the current stable release line.
+> **Stable.** 6.x is the current stable release line.
 
 ## Status & scope
 
 - **Works with:** any Universal Devices controller running IoX 6.0.0 or newer — the firmware version is the gate, not the hardware model (current hardware: eisy).
 - **Not for ISY-994:** the original ISY-994 hardware (and pre-6.0 firmware) is out of scope — use the upstream [`pyisy`](https://pypi.org/project/pyisy/) v3.x library, which still backs Home Assistant Core's official `isy994` integration.
-- **Home Assistant:** [`hacs-udi-iox`](https://github.com/shbatm/hacs-udi-iox) is a HACS custom component that wraps this library for eisy on IoX 6+. You can also use pyisyox directly as an async library or through the bundled CLI.
+- **Home Assistant:** [`hacs-udi-iox`](https://github.com/shbatm/hacs-udi-iox) is a Home Assistant custom integration that wraps this library for eisy on IoX 6+. You can also use pyisyox directly as an async library or through the bundled CLI.
 
 ## Highlights
 
@@ -124,6 +124,20 @@ await controller.set_variable_value(2, 8, 42)        # state var #8 → 42
 await controller.set_variable_init(2, 8, 1)          # restore-on-startup default
 await controller.rename_variable(2, 8, "DoorState")
 ```
+
+### Check for updates, upgrade and reboot
+
+```python
+print(controller.firmware_version)                   # "6.1.2_18", the IoX version that runs
+for package in controller.packages.values():
+    if package.update_available:
+        print(package.name, package.current_version, "->", package.available_version)
+
+await controller.upgrade_system()                    # installs every available package
+await controller.reboot()                            # only once the upgrade asks for it
+```
+
+Both calls return as soon as the controller accepts them. An upgrade takes minutes to hours and is reported by events with `control == SystemEventControl.SYSTEM_UPGRADE` and a `SystemUpgradeAction` as `action`. Don't reboot while it is `ACTIVE`. Call `controller.refresh_packages()` to read the versions again.
 
 ### React to a plugin reload
 

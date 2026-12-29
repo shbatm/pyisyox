@@ -49,9 +49,11 @@ from pyisyox.paths import (
     PROFILES_PATH,
     PROGRAM_COMMAND_PATH,
     PROGRAMS_PATH,
+    REBOOT_PATH,
     REST_CONFIG_PATH,
     REST_STATUS_PATH,
     TRIGGERS_PATH,
+    UPGRADE_PATH,
     VARIABLE_ITEM_PATH,
     VARIABLES_TYPE_PATH,
     ZMATTER_ZWAVE_LOCK_CODE_DELETE_PATH,
@@ -737,6 +739,20 @@ class IoXClient:
             _LOGGER.debug("running IoX version unavailable: %r", exc)
             return None
         return (root.findtext("app_version") or "").strip() or None
+
+    async def upgrade_system(self) -> None:
+        """Ask the controller to install every available package update."""
+        await self._send_system_command(UPGRADE_PATH)
+
+    async def reboot(self) -> None:
+        """Ask the controller to reboot."""
+        await self._send_system_command(REBOOT_PATH)
+
+    async def _send_system_command(self, path: str) -> None:
+        """POST an empty body; raise :class:`ClientError` if it was refused."""
+        response = await self._send_json("POST", path, {})
+        if response is not None and response.get("successful") is False:
+            raise ClientError(f"{path} was refused: {response.get('errorMessage') or response}")
 
     async def _get_packages_or_empty(self) -> Any:
         """``get_packages`` that never holds up or aborts the load."""

@@ -1641,3 +1641,25 @@ async def test_refresh_keeps_packages_when_unavailable(
     monkeypatch.setattr(controller._client, "load", _load)
     await controller.refresh()
     assert controller.firmware_version == (fresh_version or "6.1.0")
+
+
+@pytest.mark.parametrize("method", ["upgrade_system", "reboot"])
+@pytest.mark.asyncio
+async def test_system_commands_reach_the_client(monkeypatch: pytest.MonkeyPatch, method: str) -> None:
+    controller = make_controller(make_load_result())
+    calls = []
+
+    async def _command() -> None:
+        calls.append(method)
+
+    monkeypatch.setattr(controller._client, method, _command)
+    await getattr(controller, method)()
+    assert calls == [method]
+
+
+@pytest.mark.parametrize("method", ["upgrade_system", "reboot"])
+@pytest.mark.asyncio
+async def test_system_commands_need_a_connection(method: str) -> None:
+    controller = Controller("https://eisy.local", LocalAuth("admin", "p"))
+    with pytest.raises(ControllerNotConnectedError):
+        await getattr(controller, method)()
