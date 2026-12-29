@@ -35,6 +35,7 @@ from pyisyox.exceptions import ClientError, HTTPError
 from pyisyox.logging import LOG_VERBOSE
 from pyisyox.paths import (
     CONFIG_PATH,
+    GROUP_LINKS_PATH,
     GROUPS_PATH,
     NETWORK_RESOURCE_ITEM_PATH,
     NETWORKING_RESOURCES_PATH,
@@ -250,9 +251,9 @@ class GroupRecord:
     #: as scene controllers (rather than responders). Empty when the group has
     #: no explicit controller (e.g. SmartLinc-style virtual scenes).
     controller_addresses: tuple[str, ...] = ()
-    #: Per-member scene intent resolved from ``/api/groups`` link targets:
+    #: Per-member scene intent resolved from ``/api/groups/links`` targets:
     #: address → ``"on"`` | ``"off"`` | ``"discard"``. Empty when
-    #: ``/api/groups`` was unavailable or the group wasn't present there.
+    #: the link data was unavailable or the group wasn't present there.
     member_intents: dict[str, str] = field(default_factory=dict)
     #: ``True`` iff the group's link targets were found *and* every link
     #: resolved to a known intent (no unknown link ``type``, no ``native``
@@ -442,10 +443,9 @@ class IoXClient:
             # the parser; we don't want a 404 here to abort load, so
             # we fall back to an empty document on HTTP errors.
             self._get_text_or_empty(NETWORKING_RESOURCES_PATH),
-            # /api/groups enriches group membership with per-member
-            # scene-target intent. Optional (absent on older firmware) —
-            # a 404 falls back to {} and groups keep legacy aggregation.
-            self._get_json_or_empty(GROUPS_PATH),
+            # Enriches group membership with per-member scene-target
+            # intent. Optional — without it groups keep legacy aggregation.
+            self._get_group_links(),
         )
 
         profile = Profile.load_from_json(profile_raw)
@@ -650,7 +650,7 @@ class IoXClient:
 
     async def _get_json_or_empty(self, path: str) -> Any:
         """``_get_json`` that swallows any ``HTTPError`` → ``{}`` (404,
-        401, 500, …). For optional endpoints (``/api/groups``) absent on
+        401, 500, …). For optional endpoints (``/api/groups/links``) absent on
         older firmware — an error here must not abort the load. Mirrors
         :meth:`_get_text_or_empty`."""
         try:
@@ -658,6 +658,20 @@ class IoXClient:
         except HTTPError as exc:
             _LOGGER.debug("optional endpoint %s unavailable: %s", path, exc)
             return {}
+
+    async def _get_group_links(self) -> Any:
+        """Fetch scene link records from whichever endpoint has them.
+
+        Returns ``{}`` when neither does, so groups keep the legacy
+        all-member aggregate.
+        """
+        for path in (GROUP_LINKS_PATH, GROUPS_PATH):
+            payload = await self._get_json_or_empty(path)
+            data = payload.get("data") if isinstance(payload, dict) else None
+            if isinstance(data, dict) and isinstance(data.get("groups"), list):
+                return payload
+        _LOGGER.info("No scene link data available; scene states use all members")
+        return {}
 
     async def send_node_command(self, address: str, command_id: str, *params: float | str) -> str:
         """Issue ``GET /rest/nodes/{addr}/cmd/{cmd}[/{p1}[/{p2}...]]``.
@@ -1112,7 +1126,7 @@ _LINK_PRECEDENCE = {"native": 3, "cmd": 2, "default": 1}
 
 
 def _link_intent(link: dict[str, Any]) -> str | None:
-    """Resolve one ``/api/groups`` link to a member intent.
+    """Resolve one ``/api/groups/links`` link to a member intent.
 
     Returns ``"on"`` / ``"off"`` / ``"discard"`` for a resolvable
     responder link, ``""`` for ``type="ignore"`` (not a member), or
@@ -1146,7 +1160,7 @@ def _link_intent(link: dict[str, Any]) -> str | None:
 
 
 def apply_group_link_targets(groups: dict[str, GroupRecord], api_groups_raw: dict[str, Any]) -> None:
-    """Enrich ``GroupRecord``s in place with ``/api/groups`` link targets.
+    """Enrich ``GroupRecord``s in place with ``/api/groups/links`` targets.
 
     For each group the **canonical** ``ctl`` block — the one whose
     ``id`` equals the group address — is the scene's own responder
@@ -1156,7 +1170,7 @@ def apply_group_link_targets(groups: dict[str, GroupRecord], api_groups_raw: dic
     :data:`_LINK_PRECEDENCE` link wins when a node appears twice.
 
     Sets ``member_intents`` + ``targets_resolved`` on the record. A
-    group not present in ``/api/groups`` (older firmware / 404 → empty
+    group not present in the payload (neither endpoint available → empty
     payload) is left ``targets_resolved=False`` so the consumer keeps
     the legacy all-member behaviour. A present group whose canonical
     block has no on-target links (fire-only / config-only / the special
