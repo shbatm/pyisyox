@@ -99,7 +99,9 @@ Call `controller.stop()` even if `connect()` fails, so the session is closed. Af
 
 ```text
 pyisyox.Controller                         — top-level handle
-pyisyox.PortalAuth / LocalAuth / Auth      — auth strategies
+pyisyox.PortalAuth                         — portal login (recommended)
+pyisyox.LocalAuth                          — local login (deprecated, being retired by UDI)
+pyisyox.Auth                               — protocol both auth strategies implement
 pyisyox.Node                                — runtime device handle
 pyisyox.Group / Folder                     — IoX scenes + organisational tree
 pyisyox.Event / EventDispatcher            — WebSocket event types
