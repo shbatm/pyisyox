@@ -169,9 +169,10 @@ wrapper without an explicit notification path.
 
 ### 401 recovery during load
 
-`IoXClient._get_text` retries the request once on 401 if
-`auth.handle_unauthorized` returns `True`. After the retry attempt is
-spent (or recovery returns `False`), the next 401 raises `AuthError`.
+A rejected token is a 401 from `/rest/*` and a 403 from `/api/*`.
+`IoXClient` retries the request once on either if
+`auth.handle_unauthorized` returns `True`. If recovery returns `False`, it
+raises `AuthError`; if the retry is rejected too, `HTTPError`.
 
 Any non-2xx (after the optional retry) raises `HTTPError` with the
 status and URL — the parallel `asyncio.gather` propagates the first
@@ -236,11 +237,11 @@ The schedule resets after a successful read. Status listeners see
 `EventStreamStatus.RECONNECTING` while we're in the backoff loop and
 `EventStreamStatus.CONNECTED` once a fresh handshake succeeds.
 
-A 401-class WebSocket handshake failure triggers `auth.handle_unauthorized`
-to refresh tokens before the next reconnect attempt — PortalAuth
-recovers in the background; LocalAuth's `handle_unauthorized` returns
-`False`, which lets the next attempt's basic-auth header carry the
-(possibly updated) credentials.
+The controller accepts the WebSocket handshake even with a bad token, then
+closes the socket with code 3003 (3000 if there is no token). That, or a 401 handshake, triggers
+`auth.handle_unauthorized`. If it returns `False`, the reader reports
+`EventStreamStatus.RECONNECT_FAILED` and stops: the credentials were
+rejected and only the user can fix that.
 
 ### WebSocket health surface
 

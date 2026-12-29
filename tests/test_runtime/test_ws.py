@@ -64,6 +64,7 @@ class FakeWebSocket:
         self.closed = False
         self._exception: BaseException | None = None
         self.close_called = False
+        self.close_code: int | None = None
         # keep_open: after the scripted frames are exhausted the socket
         # stays open (blocks in __anext__) until close() — lets a test
         # exercise the SYNCING->CONNECTED quiet timer without the socket
@@ -126,10 +127,12 @@ class FakeWSSession:
         keep_open: bool = False,
         repeat: FakeWSMessage | None = None,
         repeat_interval: float = 0,
+        close_code: int | None = None,
     ) -> FakeWebSocket:
         ws = FakeWebSocket(
             frames, keep_open=keep_open, repeat=repeat, repeat_interval=repeat_interval
         )
+        ws.close_code = close_code
         self._scripted.append(ws)
         return ws
 
@@ -590,6 +593,73 @@ async def test_ws_reader_gives_up_when_login_is_rejected(monkeypatch: pytest.Mon
 
     assert EventStreamStatus.RECONNECT_FAILED in statuses
     assert session.posts == ["login"]
+
+
+@pytest.mark.parametrize("close_code", [3000, 3003])
+@pytest.mark.asyncio
+async def test_ws_reader_refreshes_token_after_unauthorized_close(
+    monkeypatch: pytest.MonkeyPatch, close_code: int
+) -> None:
+    """The eisy accepts the handshake, then closes the socket when the
+    token is missing (3000) or invalid (3003)."""
+    session = FakePortalSession()
+    session.queue_post(200)  # login
+    session.queue_success([], close_code=close_code)
+    session.queue_post(200)  # refresh
+    session.queue_success([], keep_open=True)
+
+    statuses = await _run_portal_stream(monkeypatch, session, EventStreamStatus.CONNECTED)
+
+    assert session.posts == ["login", "refresh"]
+    assert EventStreamStatus.CONNECTED in statuses
+    assert EventStreamStatus.RECONNECT_FAILED not in statuses
+
+
+@pytest.mark.asyncio
+async def test_ws_reader_gives_up_when_relogin_is_rejected_after_close(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session = FakePortalSession()
+    session.queue_post(200)  # login
+    session.queue_success([], close_code=3003)
+    session.queue_post(403)  # refresh rejected
+    session.queue_post(403)  # login rejected
+
+    statuses = await _run_portal_stream(monkeypatch, session, EventStreamStatus.RECONNECT_FAILED)
+
+    assert statuses[-2] == EventStreamStatus.RECONNECT_FAILED
+    assert len(session.calls) == 1
+
+
+@pytest.mark.asyncio
+async def test_ws_reader_backs_off_when_sockets_close_without_frames(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Only received events reset the backoff, so a controller that accepts
+    and then drops the socket isn't reconnected at full speed."""
+    session = FakeWSSession()
+    session.queue_success([])
+    session.queue_success([])
+    session.queue_success([_text_frame("<Event/>")])
+    session.queue_success([], keep_open=True)
+    stream = WebSocketEventStream(_make_client(session), EventDispatcher({}))
+    monkeypatch.setattr(ws_module, "_BACKOFF_SCHEDULE", (0.0, 0.0, 0.0))
+    seen: list[int] = []
+    real_sleep = stream._sleep_with_backoff
+
+    async def _record() -> None:
+        seen.append(stream._backoff_idx)
+        await real_sleep()
+
+    monkeypatch.setattr(WebSocketEventStream, "_sleep_with_backoff", lambda _self: _record())
+    stream.start()
+    for _ in range(200):
+        if len(session.calls) == 4:
+            break
+        await asyncio.sleep(0)
+    await stream.stop()
+
+    assert seen == [0, 1, 0]
 
 
 @pytest.mark.asyncio
