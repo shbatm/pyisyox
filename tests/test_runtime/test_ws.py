@@ -6,6 +6,7 @@ import asyncio
 import base64
 import json
 import logging
+import ssl
 import time
 from collections.abc import Iterable
 from dataclasses import dataclass, field
@@ -20,6 +21,7 @@ from yarl import URL
 from pyisyox.auth import LocalAuth, PortalAuth
 from pyisyox.client import IoXClient, NodePropertyValue, NodeRecord
 from pyisyox.constants import EventStreamStatus
+from pyisyox.exceptions import HTTPError
 from pyisyox.runtime import ws as ws_module
 from pyisyox.runtime.events import EventDispatcher
 from pyisyox.runtime.ws import WebSocketEventStream
@@ -774,6 +776,41 @@ async def test_ws_reader_generic_exception_triggers_reconnect(
 
     assert EventStreamStatus.RECONNECTING in statuses
     assert EventStreamStatus.CONNECTED in statuses
+
+
+@pytest.mark.parametrize(
+    ("error", "level"),
+    [
+        (aiohttp.ClientConnectionError("refused"), logging.DEBUG),
+        (TimeoutError(), logging.DEBUG),
+        (ssl.SSLError("closed"), logging.DEBUG),
+        (HTTPError(503, "url"), logging.DEBUG),
+        (RuntimeError("bug"), logging.ERROR),
+    ],
+)
+@pytest.mark.asyncio
+async def test_ws_reader_only_logs_unexpected_failures_as_errors(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, error: Exception, level: int
+) -> None:
+    """A restarting controller drops connections; that is not an error."""
+    stream = WebSocketEventStream(_make_client(FakeWSSession()), EventDispatcher({}))
+    retried = asyncio.Event()
+
+    async def _fail(_self: WebSocketEventStream) -> None:
+        raise error
+
+    async def _sleep(_self: WebSocketEventStream) -> None:
+        retried.set()
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(WebSocketEventStream, "_connect_and_read", _fail)
+    monkeypatch.setattr(WebSocketEventStream, "_sleep_with_backoff", _sleep)
+    with caplog.at_level(logging.DEBUG, logger="pyisyox.runtime.ws"):
+        stream.start()
+        async with asyncio.timeout(1):
+            await retried.wait()
+        await stream.stop()
+    assert [r.levelno for r in caplog.records if "will reconnect" in r.message] == [level]
 
 
 @pytest.mark.asyncio
