@@ -19,7 +19,7 @@ import pytest
 from pyisyox.auth import LocalAuth
 from pyisyox.client import IoXClient, NodePropertyValue, NodeRecord, ZWaveProperties
 from pyisyox.constants import NodeFlag, Protocol
-from pyisyox.runtime import Node
+from pyisyox.runtime import Node, NodeCommandError
 from pyisyox.schema import Profile
 from pyisyox.schema.cmd import Command, CommandParameter
 from pyisyox.schema.nodedef import NodeCommands, NodeDef, NodeProperty
@@ -547,3 +547,70 @@ async def test_thin_wrapper_delegates_to_send_command(
     await getattr(node, wrapper_method)()
 
     assert calls == [(expected_cmd, expected_params)]
+
+
+# --- locks ---------------------------------------------------------------
+
+
+def _zwave_lock_nodedef(*accepts: Command) -> NodeDef:
+    """A Z-Wave lock as IoX 6 describes it: ``LOCK``/``UNLOCK``, no ``SECMD``."""
+    return NodeDef(
+        id="ZY010_1",
+        family_id="12",
+        instance_id="1",
+        properties={"ST": NodeProperty(id="ST", editor_id="ZY_LOCK_STS_2")},
+        cmds=NodeCommands(accepts=list(accepts)),
+    )
+
+
+LOCK = Command(id="LOCK", name="Lock")
+UNLOCK = Command(
+    id="UNLOCK",
+    name="Unlock",
+    parameters=[CommandParameter(editor_id="_25_0_S_0002_N_IX_UNLOCK", optional=True)],
+)
+
+
+def _zwave_lock(profile: Profile, session: FakeSession | None = None, *accepts: Command) -> Node:
+    node = _make_node(_make_record(nodedef_id="ZY010_1", family_id="12"), profile, session)
+    node._nodedef = _zwave_lock_nodedef(*(accepts or (LOCK, UNLOCK)))
+    return node
+
+
+def test_is_lock_true_for_lock_and_unlock_commands(real_profile: Profile) -> None:
+    assert _zwave_lock(real_profile).is_lock is True
+
+
+def test_is_lock_needs_both_commands(real_profile: Profile) -> None:
+    assert _zwave_lock(real_profile, None, LOCK).is_lock is False
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("method", "command"), [("secure_lock", "LOCK"), ("secure_unlock", "UNLOCK")])
+async def test_zwave_lock_commands(real_profile: Profile, method: str, command: str) -> None:
+    """Sent bare: the unlock type is optional."""
+    session = FakeSession(BASE)
+    node = _zwave_lock(real_profile, session)
+    _pin_get(session, f"/rest/nodes/AA%20BB%20CC%201/cmd/{command}")
+    await getattr(node, method)()
+    assert [path for _, path, _ in session.calls] == [f"/rest/nodes/AA%20BB%20CC%201/cmd/{command}"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("method", "command"), [("secure_lock", "DON"), ("secure_unlock", "DOF")])
+async def test_insteon_lock_commands(real_profile: Profile, method: str, command: str) -> None:
+    """The Insteon ``DoorLock`` names ``DON`` "Lock" and ``DOF`` "Unlock"."""
+    session = FakeSession(BASE)
+    node = _make_node(_make_record(nodedef_id="DoorLock"), real_profile, session)
+    _pin_get(session, f"/rest/nodes/AA%20BB%20CC%201/cmd/{command}")
+    await getattr(node, method)()
+    assert [path for _, path, _ in session.calls] == [f"/rest/nodes/AA%20BB%20CC%201/cmd/{command}"]
+
+
+@pytest.mark.asyncio
+async def test_secure_lock_does_not_switch_on_other_nodes(real_profile: Profile) -> None:
+    session = FakeSession(BASE)
+    node = _make_node(_make_record(nodedef_id="RelayLampSwitch"), real_profile, session)
+    with pytest.raises(NodeCommandError):
+        await node.secure_lock()
+    assert session.calls == []

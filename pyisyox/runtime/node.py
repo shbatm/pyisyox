@@ -19,10 +19,13 @@ from pyisyox.constants import (
     CMD_BACKLIGHT,
     CMD_CLIMATE_FAN_SETTING,
     CMD_CLIMATE_MODE,
+    CMD_LOCK,
     CMD_MANUAL_DIM_BEGIN,
     CMD_MANUAL_DIM_STOP,
+    CMD_OFF,
     CMD_ON,
     CMD_SECURE,
+    CMD_UNLOCK,
     PROP_BATTERY_LEVEL,
     PROP_ON_LEVEL,
     PROP_RAMP_RATE,
@@ -273,11 +276,15 @@ class Node:
     def is_lock(self) -> bool:
         """True for door/deadbolt locks.
 
-        Two tells: nodedef accepts ``SECMD`` (Z-Wave / Insteon I2CS), or
-        nodedef id contains ``"Lock"`` (IoX 6+ ``DoorLock`` variants that
-        drive via ``DON``/``DOF``).
+        The nodedef accepts ``SECMD``, or both ``LOCK`` and ``UNLOCK``
+        (Z-Wave), or its id contains ``"Lock"`` (the Insteon ``DoorLock``,
+        which drives via ``DON``/``DOF``).
         """
-        return self._has_command(CMD_SECURE) or "Lock" in self.nodedef_id
+        return (
+            self._has_command(CMD_SECURE)
+            or (self._has_command(CMD_LOCK) and self._has_command(CMD_UNLOCK))
+            or "Lock" in self.nodedef_id
+        )
 
     @property
     def is_fan(self) -> bool:
@@ -448,12 +455,27 @@ class Node:
         await self.send_command(CMD_CLIMATE_FAN_SETTING, mode)
 
     async def secure_lock(self) -> None:
-        """Issue a secure-lock command (Z-Wave / Insteon I2CS)."""
-        await self.send_command(CMD_SECURE, 1)
+        """Lock, with the verb this node accepts."""
+        await self._send_lock_command(CMD_LOCK, CMD_ON, 1)
 
     async def secure_unlock(self) -> None:
-        """Issue a secure-unlock command."""
-        await self.send_command(CMD_SECURE, 0)
+        """Unlock, with the verb this node accepts."""
+        await self._send_lock_command(CMD_UNLOCK, CMD_OFF, 0)
+
+    async def _send_lock_command(self, verb: str, on_off: str, secure: int) -> None:
+        """Send ``verb``, ``on_off`` or ``SECMD``, whichever the node accepts.
+
+        ``DON``/``DOF`` lock and unlock only on lock nodedefs, so any other
+        node falls through to ``SECMD``, which it rejects.
+        """
+        if not self._has_command(CMD_SECURE):
+            if self._has_command(verb):
+                await self.send_command(verb)
+                return
+            if "Lock" in self.nodedef_id and self._has_command(on_off):
+                await self.send_command(on_off)
+                return
+        await self.send_command(CMD_SECURE, secure)
 
     async def set_on_level(self, val: int) -> None:
         """Set the remembered on-level via ``OL`` (0-100 percent)."""

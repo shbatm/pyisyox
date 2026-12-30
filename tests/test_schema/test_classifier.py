@@ -523,3 +523,28 @@ def test_aux_controls_writeonly_cmd_does_not_dup_same_id_property() -> None:
     (bl,) = controls
     assert bl.writable and not bl.readable
     assert bl.candidate_platform is AuxPlatform.SELECT
+
+
+def _lock_verbs_nodedef(*others: str) -> NodeDef:
+    return NodeDef(
+        id="ZY010_1",
+        family_id="12",
+        instance_id="1",
+        properties={"ST": NodeProperty(id="ST", editor_id="ZY_LOCK_STS_2")},
+        cmds=NodeCommands(accepts=[Command(id=cmd) for cmd in ("LOCK", "UNLOCK", "SETTIME", *others)]),
+    )
+
+
+def test_zwave_lock_is_a_lock() -> None:
+    """The lock owns its commands and status, so no buttons or sensor for them."""
+    res = classify(_lock_verbs_nodedef())
+    assert res.controllable is ControllablePlatform.LOCK
+    assert res.controllable_command_ids == {"LOCK", "UNLOCK"}
+    assert [c.id for c in res.buttons] == ["SETTIME"]
+    assert res.readings == []
+
+
+def test_lock_commands_on_a_switch_stay_buttons() -> None:
+    res = classify(_lock_verbs_nodedef("DON", "DOF"))
+    assert res.controllable is ControllablePlatform.SWITCH
+    assert {"LOCK", "UNLOCK"} <= {c.id for c in res.buttons}
