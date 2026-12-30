@@ -137,6 +137,7 @@ CMD_ENABLE_RUN_AT_STARTUP = "enableRunAtStartup"
 CMD_FADE_DOWN = "FDDOWN"
 CMD_FADE_STOP = "FDSTOP"
 CMD_FADE_UP = "FDUP"
+CMD_LOCK = "LOCK"
 CMD_MANUAL_DIM_BEGIN = "BMAN"  # Depreciated, use Fade
 CMD_MANUAL_DIM_STOP = "SMAN"  # Depreciated, use Fade
 CMD_MODE = "MODE"
@@ -147,6 +148,7 @@ CMD_ON_FAST = "DFON"
 CMD_QUERY = "QUERY"
 CMD_RESET = "RESET"
 CMD_SECURE = "SECMD"
+CMD_UNLOCK = "UNLOCK"
 CMD_X10 = "X10"
 # Alarm-panel control verbs (Z-Wave / plugin alarm nodedefs).
 CMD_ALARM_ARM = "ARM"

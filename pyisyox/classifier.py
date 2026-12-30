@@ -62,10 +62,12 @@ from pyisyox.constants import (
     CMD_FADE_DOWN,
     CMD_FADE_STOP,
     CMD_FADE_UP,
+    CMD_LOCK,
     CMD_OFF,
     CMD_ON,
     CMD_QUERY,
     CMD_SECURE,
+    CMD_UNLOCK,
     PROP_HEAT_COOL_STATE,
     PROP_ON_LEVEL,
     PROP_RAMP_RATE,
@@ -237,7 +239,7 @@ _LIGHT_SWITCH_CMDS = frozenset({CMD_ON, CMD_OFF})
 _THERMOSTAT_CMDS = frozenset(
     {PROP_SETPOINT_COOL, PROP_SETPOINT_HEAT, CMD_CLIMATE_MODE, CMD_CLIMATE_FAN_SETTING, CMD_BRIGHTEN, CMD_DIM}
 )
-_LOCK_CMDS = frozenset({CMD_SECURE})
+_LOCK_CMDS = frozenset({CMD_SECURE, CMD_LOCK, CMD_UNLOCK})
 _ALARM_CMDS = frozenset({CMD_ALARM_ARM, CMD_ALARM_DISARM})
 _COVER_CMDS = frozenset({CMD_FADE_UP, CMD_FADE_DOWN, CMD_FADE_STOP})
 
@@ -323,6 +325,10 @@ def _detect_controllable(
         is_dimmer = (has_on_level or bool(_LIGHT_DIMMER_HINTS & accept_ids)) and on_takes_level
         platform = ControllablePlatform.LIGHT if is_dimmer else ControllablePlatform.SWITCH
         return platform, _LIGHT_SWITCH_CMDS & accept_ids
+    # Z-Wave locks. Checked last: a node server may offer these verbs as an
+    # extra on a device whose main function is one of the above.
+    if CMD_LOCK in accept_ids and CMD_UNLOCK in accept_ids:
+        return ControllablePlatform.LOCK, _LOCK_CMDS & accept_ids
     return None, frozenset()
 
 
